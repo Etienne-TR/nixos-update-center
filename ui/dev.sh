@@ -29,10 +29,33 @@ sources() {
 }
 
 ui="" engine="" pid=""
+# Dernière construction (empreinte des sources, nixpkgs, chemins) : au
+# lancement, reprise telle quelle si rien n'a changé, sans repasser par
+# nix build (plusieurs secondes d'évaluation du flake).
+cache="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-update-center/dev-build"
 build() {
   echo "== $(date +%T) construction"
-  ui=$(nix build --no-link --print-out-paths "${override[@]}" .#ui) &&
-    engine=$(nix build --no-link --print-out-paths "${override[@]}" .#engine)
+  local out
+  # Une seule commande pour l'interface et le moteur : une seule
+  # évaluation du flake.
+  out=$(nix build --no-link --print-out-paths "${override[@]}" .#ui .#engine) || return 1
+  ui=$(grep -- '-ui-' <<<"$out" | head -n 1)
+  engine=$(grep -- '-engine$' <<<"$out" | head -n 1)
+  [ -n "$ui" ] && [ -n "$engine" ] || return 1
+  printf '%s %s %s %s\n' "$(sources | cut -d' ' -f1)" "${rev:-}" "$ui" "$engine" >"$cache"
+}
+# Lancement immédiat avec la construction précédente si ses chemins sont
+# toujours dans le store, même si les sources ont changé depuis : la
+# boucle ci-dessous voit alors la différence, reconstruit en arrière-plan
+# et relance l'interface. built : empreinte des sources de cette
+# construction.
+built=""
+reuse() {
+  local h r u e
+  read -r h r u e <"$cache" 2>/dev/null || return 1
+  [ "$r" = "${rev:-}" ] && [ -e "$u" ] && [ -e "$e" ] || return 1
+  ui=$u engine=$e built=$h
+  echo "== $(date +%T) construction précédente reprise"
 }
 start() {
   # Messages Qt (erreurs QML comprises) dans ce journal, pas dans journald.
@@ -46,12 +69,14 @@ start() {
   echo "== $(date +%T) interface lancée ($pid)"
 }
 
-build
+reuse || build
 start
-last=$(sources)
+# Sources changées depuis la construction reprise : reconstruction tout de
+# suite (au premier tour de boucle).
+last=${built:-$(sources | cut -d' ' -f1)}
 while kill -0 "$pid" 2>/dev/null; do
   sleep 2
-  now=$(sources)
+  now=$(sources | cut -d' ' -f1)
   [ "$now" != "$last" ] || continue
   last=$now
   if build; then
