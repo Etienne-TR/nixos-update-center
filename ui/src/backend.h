@@ -116,12 +116,16 @@ class Backend : public QObject {
   Q_INVOKABLE void stopCheck(const QString &part);
   // nix flake update <entrée> (commit de flake.lock), dans l'unité de mise à jour.
   Q_INVOKABLE void updateInput(const QString &name);
+  // Annule les adoptions pas encore installées (flake.lock committé) :
+  // toutes, ou une seule entrée.
+  Q_INVOKABLE void unadopt(const QString &name = {});
   Q_INVOKABLE void refreshRoutine();
   Q_INVOKABLE void checkFlatpakHistory(const QString &ref);
   Q_INVOKABLE void saveRoutine(const QVariantMap &routine);
   Q_INVOKABLE void resetRoutine();
   Q_INVOKABLE void stopRun();
-  Q_INVOKABLE void startPrebuild();
+  // Préparation : Nix et Flatpak, ou seulement l'une (--nix, --flatpak).
+  Q_INVOKABLE void startPrebuild(const QStringList &args = {});
   Q_INVOKABLE void stopPrebuild();
   // Pleine vitesse (true) ou retour en priorité minimale (false).
   Q_INVOKABLE void boostPrebuild(bool boost = true);

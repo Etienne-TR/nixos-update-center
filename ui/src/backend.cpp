@@ -390,9 +390,17 @@ void Backend::resetRoutine() {
 }
 
 void Backend::updateInput(const QString &name) { startUpdate({"--flake-input", name}); }
+void Backend::unadopt(const QString &name) {
+  QStringList args{"unadopt"};
+  if (!name.isEmpty()) args << name;
+  runEngine(args, [this](int code, const QByteArray &out) {
+    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    refreshPending(false);
+  });
+}
 
 void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"--stop"}); }
-void Backend::startPrebuild() { engine({"start-prebuild"}); }
+void Backend::startPrebuild(const QStringList &args) { engine(QStringList{"start-prebuild"} + args); }
 void Backend::stopPrebuild() { engine({"stop-prebuild"}); }
 void Backend::boostPrebuild(bool boost) { engine({boost ? "boost" : "slow"}); }
 void Backend::pausePrebuild(bool paused) { engine({paused ? "pause-prebuild" : "resume-prebuild"}); }

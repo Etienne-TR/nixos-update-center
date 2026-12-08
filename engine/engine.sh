@@ -217,6 +217,13 @@ commit_lock() {
   rm -f "$old"
   git commit -q -m "chore(flake): mise à jour de ${names:-flake.lock}" -- flake.lock || return 1
   echo "flake.lock committé : ${names:-flake.lock}."
+  # Ce commit ne fait qu'enregistrer le flake.lock qui vient d'être
+  # installé : les parties installées depuis le commit d'avant le sont
+  # aussi au nouveau (sinon il compterait comme « à appliquer »).
+  local f
+  for f in "$state/installed-system.rev" "$state/installed-home.rev"; do
+    [ "$(cat "$f" 2>/dev/null)" != "$(git rev-parse HEAD^)" ] || git rev-parse HEAD >"$f"
+  done
 }
 
 # Extra « paquet patché avec repli » : le paquet patché est construit seul
@@ -291,8 +298,10 @@ differs() { # installable, génération active, fichier où écrire le chemin é
   local out err
   err=$(mktemp)
   if ! out=$(nix eval --no-write-lock-file --raw "$1.outPath" 2>"$err"); then
-    # Dernière ligne d'erreur de Nix, gardée pour l'interface.
-    grep -v '^\s*$' "$err" | tail -n 1 | sed -E 's/^[[:space:]]*(error: )?//' >>"$state/pending-errors.tmp" || true
+    # Message de l'erreur de Nix (depuis la dernière ligne « error: »,
+    # suite comprise, sur une ligne), gardé pour l'interface.
+    awk '/^[[:space:]]*error:/ { msg = "" ; on = 1 } on && NF { sub(/^[[:space:]]*(error:[[:space:]]*)?/, ""); msg = msg (msg ? " " : "") $0 }
+         END { print (msg ? substr(msg, 1, 500) : "évaluation en échec") }' "$err" >>"$state/pending-errors.tmp" || true
     rm -f "$err"
     echo null
     return
@@ -338,7 +347,7 @@ part_system() {
   local sys
   sys=$(build_with_progress "$state/build-status.json" \
     "$flake#nixosConfigurations.$host.config.system.build.toplevel") || return 1
-  step "Switch du système"
+  step "Activation du système"
   echo "Activation de $sys…"
   sudo "$root_helper" switch-to "$sys" || rc=1
   switched=1
@@ -405,7 +414,7 @@ part_home() {
   step "Construction de Home Manager"
   build_with_progress "$state/build-status.json" \
     "$flake#homeConfigurations.$hmconf.activationPackage" >/dev/null || return 1
-  step "Switch de Home Manager"
+  step "Activation de Home Manager"
   switched=1
   home-manager switch -b home-manager-backup --flake "$flake#$hmconf" || return 1
   cp -f "$flake/flake.lock" "$state/installed-home.lock"
@@ -1549,14 +1558,61 @@ start_flatpak_download() {
     echo "Lancement du téléchargement des Flatpaks impossible."
 }
 
-cmd_start_prebuild() {
-  mkdir -p "$(dirname "$pending_file")"
-  touch "$pending_file"
-  systemctl start "$prebuild_unit"
-  start_flatpak_download
+cmd_start_prebuild() { # [--nix | --flatpak] : une seule des deux préparations
+  local nix=1 fp=1
+  case "${1:-}" in
+    --nix) fp="" ;;
+    --flatpak) nix="" ;;
+    "") ;;
+    *) die "option inconnue : $1" ;;
+  esac
+  if [ -n "$nix" ]; then
+    mkdir -p "$(dirname "$pending_file")"
+    touch "$pending_file"
+    systemctl start "$prebuild_unit"
+  fi
+  [ -z "$fp" ] || start_flatpak_download
 }
 
 # Préparation arrêtée à la main : pas de reprise au prochain démarrage.
+# Annule les adoptions pas encore installées : flake.lock revient à sa
+# version committée (les entrées réapparaissent comme nouvelles versions en
+# ligne). Rien à faire si flake.lock n'est pas modifié.
+cmd_unadopt() { # [ENTRÉE] : une seule entrée, sinon toutes
+  systemctl --user is-active --quiet "$NAME-run.service" && die "une mise à jour est en cours"
+  cd "$flake" || die "dossier de configuration introuvable : $flake"
+  if git diff --quiet HEAD -- flake.lock; then
+    echo "flake.lock inchangé : rien à annuler."
+    return 0
+  fi
+  if [ -z "${1:-}" ]; then
+    git restore --source=HEAD --staged --worktree -- flake.lock
+    echo "Adoptions annulées : flake.lock revenu à sa version committée."
+    return 0
+  fi
+  # Une entrée : ses nœuds (elle et ce qu'elle entraîne) repris de la
+  # version committée. Refus si l'un d'eux sert aussi, dans une autre
+  # version, à une autre entrée (le reprendre changerait celle-ci).
+  local name="$1" old new
+  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || die "nom d'entrée invalide : $name"
+  old=$(git show HEAD:./flake.lock) || die "flake.lock committé introuvable"
+  new=$(jq --argjson A "$old" --arg name "$name" '
+    def reach($l; $k): [$k] + ([$l.nodes[$k].inputs // {} | .[] | select(type == "string")] | map(reach($l; .)) | add // []);
+    ($A.nodes.root.inputs[$name]) as $ak
+    | if $ak == null or (.nodes.root.inputs[$name] | type) != "string" then error("entrée absente de la version committée : " + $name) else . end
+    | (reach($A; $ak) | unique) as $keep
+    | . as $B
+    | ([$B.nodes.root.inputs | to_entries[] | select(.key != $name and (.value | type) == "string") | .value as $v | reach($B; $v)] | add // [] | unique) as $used
+    | if any($keep[]; . as $k | ($used | index($k)) != null and $B.nodes[$k] != $A.nodes[$k])
+      then error("annulation de cette seule entrée impossible (nœuds partagés) : annuler toutes les adoptions")
+      else reduce $keep[] as $k (.; .nodes[$k] = $A.nodes[$k]) | .nodes.root.inputs[$name] = $ak end' flake.lock) ||
+    die "annulation impossible pour $name"
+  printf '%s\n' "$new" >flake.lock
+  # Nœuds devenus inutiles retirés, le reste inchangé.
+  nix flake lock >/dev/null 2>&1 || true
+  echo "Adoption de $name annulée."
+}
+
 cmd_stop_prebuild() {
   rm -f "$pending_file"
   # En pause : la dégeler, sinon l'arrêt resterait bloqué.
@@ -1621,8 +1677,9 @@ case "$cmd" in
   terminal-update) cmd_terminal_update ;;
   news) cmd_news ;;
   boost) cmd_boost ;;
-  start-prebuild) cmd_start_prebuild ;;
+  start-prebuild) cmd_start_prebuild "$@" ;;
   stop-prebuild) cmd_stop_prebuild ;;
+  unadopt) cmd_unadopt "$@" ;;
   slow) cmd_slow ;;
   pause-prebuild) cmd_pause_prebuild ;;
   resume-prebuild) cmd_resume_prebuild ;;

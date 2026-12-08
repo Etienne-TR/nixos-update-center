@@ -161,11 +161,6 @@ int main(int argc, char **argv) {
   status->setEnabled(false);
   menu.addSeparator();
   QObject::connect(menu.addAction(QIcon::fromTheme("window"), "Ouvrir"), &QAction::triggered, show);
-  QAction *updateAll = menu.addAction(QIcon::fromTheme("system-software-update"), "Tout mettre à jour");
-  QObject::connect(updateAll, &QAction::triggered, [&] {
-    backend.startUpdate({});
-    show();
-  });
   QAction *stopPrebuild = menu.addAction(QIcon::fromTheme("process-stop"), "Arrêter la préparation");
   QObject::connect(stopPrebuild, &QAction::triggered, &backend, &Backend::stopPrebuild);
   menu.addSeparator();
@@ -202,7 +197,6 @@ int main(int argc, char **argv) {
     }
     tray.setToolTip(tip);
     status->setText(backend.summary());
-    updateAll->setEnabled(!backend.runActive());
     stopPrebuild->setVisible(backend.prebuildActive());
     // Icône seulement pendant que quelque chose tourne (routine,
     // préparation, mise à jour) ou quand une mise à jour préparée attend

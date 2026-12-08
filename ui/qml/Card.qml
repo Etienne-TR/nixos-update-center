@@ -10,6 +10,8 @@ Frame {
     property string subtitle
     // Pastille juste après le titre (état de la section).
     property string badge
+    // Étiquette d'état après la pastille (ex. « préparée »), ou rien.
+    property string tag
     property color badgeColor: Kirigami.Theme.textColor
     default property alias content: inner.data
     // Assez large pour que le fond de survol des lignes (qui déborde de
@@ -51,6 +53,10 @@ Frame {
                 text: card.badge
                 color: card.badgeColor
                 font.bold: true
+            }
+            Tag {
+                visible: card.tag.length > 0
+                text: card.tag
             }
             Label {
                 Layout.fillWidth: true

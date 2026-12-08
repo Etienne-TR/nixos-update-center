@@ -14,7 +14,7 @@ ApplicationWindow {
     readonly property int cornerRadius: Math.round(Kirigami.Units.cornerRadius)
     // Dimensions communes des fenêtres par-dessus les onglets : petites
     // (fiche, confirmation) et grandes (listes, journaux).
-    readonly property real smallDialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 26)
+    readonly property real smallDialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 32)
     readonly property real largeDialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 40)
     readonly property real largeDialogHeight: height - 2 * Kirigami.Units.gridUnit
     title: backend.title
@@ -255,6 +255,9 @@ ApplicationWindow {
     }
 
     header: ToolBar {
+        // Fond légèrement plus foncé que le contenu, à la place du trait :
+        // la barre se détache sans ligne (comme le panneau du bas, teinté).
+        background: Rectangle { color: Qt.alpha(Kirigami.Theme.textColor, 0.05) }
         // Côtés : la marge de la fenêtre ; haut et bas plus serrés, la barre
         // reste basse.
         leftPadding: window.margin
@@ -283,7 +286,7 @@ ApplicationWindow {
                     text: backend.pendingCount > 0 ? "Mises à jour ●" : "Mises à jour ✓"
                 }
                 FlatTab { text: "Versions installées" }
-                FlatTab { text: window.running ? "Journal ●" : "Journal" }
+                FlatTab { text: "Journal" }
                 FlatTab { text: "Planification" }
                 onCurrentIndexChanged: {
                     if (currentIndex === 1 || currentIndex === 2) backend.refreshGenerations();
@@ -327,8 +330,24 @@ ApplicationWindow {
         readonly property bool expanded: window.expandedStrip === taskId && taskId.length > 0
         position: ToolBar.Footer
         Layout.fillWidth: true
-        topPadding: Kirigami.Units.smallSpacing
-        bottomPadding: Kirigami.Units.smallSpacing
+        // Côtés : la marge de la fenêtre plus le retrait intérieur des
+        // cartes, pour que l'indicateur et le texte s'alignent sur le
+        // contenu des cartes, et les icônes sur leurs flèches ; haut et bas
+        // comme la barre d'onglets.
+        // Fond à plat, légèrement teinté de la couleur d'accent : une action
+        // en cours ; trait discret au-dessus pour le séparer du contenu.
+        background: Rectangle {
+            color: Qt.alpha(Kirigami.Theme.highlightColor, 0.10)
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Qt.alpha(Kirigami.Theme.textColor, 0.10)
+            }
+        }
+        leftPadding: window.margin + Kirigami.Units.largeSpacing * 2
+        rightPadding: window.margin + Kirigami.Units.largeSpacing * 2
+        topPadding: Kirigami.Units.smallSpacing * 1.5
+        bottomPadding: Kirigami.Units.smallSpacing * 1.5
         // Terminal de l'action, relu chaque seconde quand le bandeau est
         // déplié.
         property string log: ""
@@ -350,13 +369,6 @@ ApplicationWindow {
         }
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing
-            MonoText {
-                visible: strip.expanded
-                Layout.fillWidth: true
-                Layout.preferredHeight: window.height * 0.4
-                follow: true
-                text: strip.log.length > 0 ? strip.log : "…"
-            }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.largeSpacing
@@ -410,7 +422,7 @@ ApplicationWindow {
                 }
                 IconAction {
                     visible: strip.stoppable
-                    iconName: "process-stop-symbolic"
+                    iconName: "media-playback-stop-symbolic"
                     tooltip: strip.kind === "run" ? "Arrêter la mise à jour (système et utilisateur)" : "Arrêter"
                     onClicked: {
                         if (strip.kind === "run")
@@ -424,42 +436,54 @@ ApplicationWindow {
                 }
                 IconAction {
                     visible: strip.inJournal
-                    iconName: "view-list-details-symbolic"
-                    fallbackName: "view-list-text"
+                    iconName: "view-list-symbolic"
                     tooltip: "Voir dans le Journal"
                     onClicked: { tabs.currentIndex = window.journalTab; journalPage.opened = strip.taskId; }
                 }
+                // Terminal de l'action, sous le titre ; l'icône reste
+                // accentuée tant qu'il est affiché.
                 IconAction {
-                    iconName: strip.expanded ? "go-down-symbolic" : "go-up-symbolic"
-                    tooltip: strip.expanded ? "Replier" : "Afficher le terminal"
+                    iconName: "utilities-terminal-symbolic"
+                    highlighted: strip.expanded
+                    tooltip: strip.expanded ? "Masquer le terminal" : "Afficher le terminal"
                     onClicked: window.expandedStrip = strip.expanded ? "" : strip.taskId
                 }
             }
+            // Terminal sous le titre.
+            MonoText {
+                Layout.bottomMargin: Kirigami.Units.smallSpacing
+                visible: strip.expanded
+                Layout.fillWidth: true
+                Layout.preferredHeight: window.height * 0.4
+                follow: true
+                text: strip.log.length > 0 ? strip.log : "…"
+            }
         }
     }
-    // Nom d'une action, le même partout (bandeaux, Journal) : « Action
-    // (domaine) » ; l'adoption dit « dans le flake ». id : identifiant de
+    // Nom d'une action, le même partout (bandeaux, Journal), en toutes
+    // lettres, sans parenthèses ; les recherches : « Action · Ce qui est
+    // visé » (« Recherche des mises à jour disponibles · Flatpaks »), comme
+    // « Installation · Construction de NixOS ». id : identifiant de
     // la partie ; label : son libellé du moteur (« Flake (a b) »…).
     function actionTitle(id, label) {
         const one = /\((.*)\)$/.exec(label || "");
         switch (id) {
-        case "prebuild": return "Préparation (Nix)";
-        case "flatpak_download": return "Préparation (Flatpak)";
-        case "system": return "Mise à jour système (NixOS)";
-        case "home": return "Mise à jour utilisateur (Home Manager)";
+        case "prebuild": return "Préparation de la configuration Nix";
+        case "flatpak_download": return "Téléchargement des mises à jour des Flatpaks";
+        case "system": return "Mise à jour de NixOS";
+        case "home": return "Mise à jour de Home Manager";
         case "flake": return one ? "Adoption de " + one[1].split(" ").join(", ") + " dans le flake" : "Adoption de toutes les entrées du flake";
-        case "flatpak": return (one ? "Mise à jour de " + one[1].split(", ").map(window.flatpakName).join(", ") : "Mise à jour") + " (Flatpak)";
+        case "flatpak": return one ? "Mise à jour de " + one[1].split(", ").map(window.flatpakName).join(", ") : "Mise à jour des Flatpaks";
         case "rollback_system": case "rollback_home": {
             // Numéro de la génération, à la fin du libellé du moteur.
             const n = /(\d+)$/.exec(label || "");
-            return "Retour à " + (n ? "la génération " : "une génération ")
-                + (id === "rollback_system" ? "système " : "utilisateur ") + (n ? n[1] + " " : "")
-                + (id === "rollback_system" ? "(NixOS)" : "(Home Manager)");
+            return "Retour à " + (n ? "la génération " + n[1] + " de " : "une génération précédente de ")
+                + (id === "rollback_system" ? "NixOS" : "Home Manager");
         }
-        case "check:config": case "check:system": case "check:home": return "Vérification de la configuration (Nix)";
-        case "check:flake": return "Recherche (flake)";
-        case "check:nix": return "Recherche (Nix)";
-        case "check:flatpak": return "Recherche (Flatpak)";
+        case "check:config": case "check:system": case "check:home": return "Vérification · Configuration Nix";
+        case "check:flake": return "Recherche des mises à jour disponibles · Entrées du flake";
+        case "check:nix": return "Recherche des mises à jour disponibles · Configuration Nix";
+        case "check:flatpak": return "Recherche des mises à jour disponibles · Flatpaks";
         default: return "";
         }
     }
@@ -468,6 +492,62 @@ ApplicationWindow {
     function flatpakName(id) {
         const f = ((backend.generations || {}).flatpak || []).find(x => x.app === id && x.name);
         return f ? f.name : id;
+    }
+    // Étape d'une partie Nix, d'après le texte du moteur : Évaluation,
+    // Construction ou Activation, les mêmes pour le système et Home Manager.
+    function runPhase(step) {
+        if (/^Évaluation/.test(step)) return "Évaluation";
+        if (/^Construction/.test(step)) return "Construction";
+        if (/^(Switch|Activation)/.test(step)) return "Activation";
+        // Début de partie (titre du moteur) : avant l'évaluation.
+        return "Évaluation";
+    }
+    // Étape en cours sur le total d'une mise à jour : une partie NixOS ou
+    // Home Manager compte trois étapes (évaluation, construction,
+    // activation), les autres une. « 4 sur 6 » ; "" s'il n'y en a qu'une.
+    // Une partie déjà à jour saute ses dernières étapes.
+    function stepCount(ids, current, step) {
+        const n = id => (id === "system" || id === "home") ? 3 : 1;
+        const total = ids.reduce((a, id) => a + n(id), 0);
+        if (total <= 1) return "";
+        let done = 0;
+        for (const id of ids) { if (id === current) break; done += n(id); }
+        const phase = n(current) === 3 ? ["Évaluation", "Construction", "Activation"].indexOf(runPhase(step)) : 0;
+        return (done + Math.max(0, phase) + 1) + " sur " + total;
+    }
+    // Bandeaux : un par action en cours. Une mise à jour qui enchaîne
+    // plusieurs parties (système puis utilisateur…) n'a qu'un bandeau, sur
+    // la partie en cours, avec l'action d'où elle vient (« Configuration
+    // Nix · Construction (NixOS) · 1 sur 2 ») ; Flatpak et préparation,
+    // lancés à part, ont le leur.
+    readonly property var stripTasks: {
+        const out = [];
+        const all = journalPage.runningTasks;
+        const parts = all.filter(t => t.part);
+        if (parts.length) {
+            let cur = parts.find(t => t.part.state === "running") || parts.find(t => t.part.state === "pending");
+            // Toutes les parties finies mais la mise à jour pas encore
+            // (commit de flake.lock, envoi, nettoyage) : le bandeau reste,
+            // sur l'étape en cours, tant que les actions restent bloquées.
+            const finishing = !cur && backend.run.active === true;
+            if (finishing) {
+                const last = parts[parts.length - 1];
+                cur = Object.assign({}, last, { state: "running", detail: "", title: backend.run.step || "Finalisation",
+                                                part: Object.assign({}, last.part, { id: "finish", state: "running" }) });
+            }
+            if (cur) {
+                const ids = parts.map(t => t.part.id);
+                const origin = ids.some(i => i.startsWith("rollback")) ? "Retour arrière"
+                    : ids.some(i => i === "system" || i === "home" || i === "flatpak") ? "Installation"
+                    : ids.includes("flake") ? "Adoption" : "";
+                // L'origine toujours, sauf pour une adoption seule (son
+                // titre le dit déjà).
+                out.push(Object.assign({}, cur, { origin: origin === "Adoption" && parts.length === 1 ? "" : origin,
+                    count: finishing ? "" : window.stepCount(parts.map(t => t.part.id), cur.part.id, backend.run.step || "") }));
+            }
+        }
+        for (const t of all) if (!t.part) out.push(t);
+        return out;
     }
     function stripLabel(t) {
         const id = t.part ? t.part.id : t.id === "flatpak" ? ((backend.flatpakRun.parts || [])[0] || {}).id || "flatpak" : t.id;
@@ -491,7 +571,9 @@ ApplicationWindow {
         // Un bandeau par action en cours : celles du Journal (une mise à
         // jour complète : une action par partie), plus les recherches.
         Repeater {
-            model: journalPage.runningTasks
+            // Seulement ce qui tourne ou attend : une partie terminée (ou
+            // en échec) disparaît, son résultat est dans le Journal.
+            model: window.stripTasks
             StatusStrip {
                 required property var modelData
                 readonly property bool active: modelData.state === "running"
@@ -500,10 +582,20 @@ ApplicationWindow {
                 opacity: active ? 1 : 0.6
                 readonly property bool paused: (modelData.id === "prebuild" && backend.prebuild.paused === true)
                                              || (modelData.id === "flatpak" && backend.flatpakPaused)
-                text: window.stripLabel(modelData)
+                // Partie système / utilisateur en cours : l'étape devient le
+                // libellé (« Construction (Home Manager) », puis
+                // « Activation (Home Manager) »), sans la répéter après.
+                readonly property string phase: active && modelData.part && (modelData.part.id === "system" || modelData.part.id === "home")
+                    ? window.runPhase(backend.run.step || "") : ""
+                text: (modelData.origin ? modelData.origin + " · " : "")
+                    + (phase ? phase + (modelData.part.id === "system" ? " de NixOS" : " de Home Manager")
+                    : window.stripLabel(modelData))
+                    + (modelData.count ? " · " + modelData.count : "")
                       + (paused ? " · En pause"
                          : modelData.state === "pending" ? " · En attente"
-                         : modelData.detail ? " · " + modelData.detail : "")
+                         // Pas l'étape d'une partie Nix : elle redirait son titre
+                         // (« Mise à jour de Home Manager »).
+                         : modelData.detail && !(modelData.part && (modelData.part.id === "system" || modelData.part.id === "home")) ? " · " + modelData.detail : "")
                 busy: active && !paused
                 stoppable: active
                 showProgress: active
@@ -517,10 +609,10 @@ ApplicationWindow {
             // Flatpak.
             model: window.nixChecks.map(k => ({ id: "check:" + k, title:
                         // Le nom de la carte concernée, pour s'y retrouver.
-                        ({ system: "Vérification : Configuration Nix (système)", home: "Vérification : Configuration Nix (utilisateur)",
-                           config: "Vérification : Configuration Nix", flake: "Recherche : Mise à jour du flake",
-                           nix: "Recherche : Configuration Nix et Mise à jour du flake" }[k]
-                         || "Recherche : Configuration Nix et Mise à jour du flake") }))
+                        ({ system: "Vérification : NixOS", home: "Vérification : Home Manager",
+                           config: "Vérification : NixOS et Home Manager", flake: "Recherche : nouvelles versions en ligne",
+                           nix: "Recherche : NixOS et Home Manager" }[k]
+                         || "Recherche : NixOS et Home Manager") }))
                    .concat(backend.pendingParts.includes("flatpak") ? [{ id: "check:flatpak", title: "Recherche : Flatpaks" }] : [])
             StatusStrip {
                 required property var modelData

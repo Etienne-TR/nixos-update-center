@@ -12,6 +12,9 @@ Rectangle {
     id: root
     property alias text: edit.text
     property bool follow: false
+    // Retour à la ligne des lignes trop longues (au lieu d'un défilement
+    // horizontal), n'importe où : chemins du store, URL…
+    property bool wrap: true
     // Vue en bas du texte (avant l'arrivée du nouveau contenu).
     property bool atEnd: true
     Layout.fillWidth: true
@@ -30,7 +33,7 @@ Rectangle {
 
         Flickable {
             id: flick
-            contentWidth: edit.paintedWidth + 2 * edit.padding
+            contentWidth: root.wrap ? width : edit.paintedWidth + 2 * edit.padding
             contentHeight: edit.paintedHeight + 2 * edit.padding
             boundsBehavior: Flickable.StopAtBounds
             onContentYChanged: root.atEnd = contentY + height >= contentHeight - 8
@@ -40,7 +43,8 @@ Rectangle {
                 padding: Kirigami.Units.smallSpacing
                 readOnly: true
                 selectByMouse: true
-                wrapMode: TextEdit.NoWrap
+                width: root.wrap ? flick.width : implicitWidth
+                wrapMode: root.wrap ? TextEdit.WrapAtWordBoundaryOrAnywhere : TextEdit.NoWrap
                 color: Kirigami.Theme.textColor
                 selectionColor: Kirigami.Theme.highlightColor
                 selectedTextColor: Kirigami.Theme.highlightedTextColor
