@@ -161,9 +161,15 @@ ScrollView {
             readonly property bool anyChanged: sys.changed === true || home.changed === true
             readonly property bool allInstalled: sys.changed === false && home.changed === false
             readonly property var unpushed: page.pending.unpushed || []
-            // Fichiers modifiés (pas committés), avec « nouveau » ou
-            // « supprimé » selon git, et leur date.
-            readonly property var files: (page.pending.uncommitted || []).map(f => {
+            // Fichiers modifiés (pas committés) pas encore installés, avec
+            // « nouveau » ou « supprimé » selon git, et leur date. flake.lock :
+            // ses entrées sont dans la section du flake.
+            readonly property var toInstall: (sys.dirty || []).concat(home.dirty || [], (page.apply.flake || {}).dirty || [])
+                .map(f => f.slice(3))
+            readonly property var files: (page.pending.uncommitted || []).filter(f => {
+                const path = f.slice(3);
+                return path === "flake.lock" || toInstall.includes(path);
+            }).map(f => {
                 const st = f.slice(0, 2), path = f.slice(3);
                 const t = (page.pending.uncommittedTimes || {})[path];
                 const kind = st === "??" || st.includes("A") ? "nouveau" : st.includes("D") ? "supprimé" : "";

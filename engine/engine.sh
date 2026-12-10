@@ -322,14 +322,45 @@ packages_diff() { # génération active, génération construite
 # Au moins un switch fait (nettoyage des générations ensuite).
 switched=""
 
+# Empreinte d'un fichier du flake (chemin relatif) : son contenu (dossier
+# non suivi : celui de ses fichiers), « - » s'il n'existe pas.
+file_hash() { # chemin relatif au flake
+  local f="$flake/$1"
+  if [ -f "$f" ]; then
+    git hash-object -- "$f"
+  elif [ -d "$f" ]; then
+    find "$f" -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1
+  else
+    echo -
+  fi
+}
+
+# Partie installée : flake.lock, commit et contenu des fichiers non committés
+# à ce moment (sinon un fichier modifié resterait « à installer » tant qu'il
+# n'est pas committé). installed-<partie>.dirty : {chemin relatif au flake:
+# empreinte}.
+record_installed() { # system ou home
+  local root dir line path
+  cp -f "$flake/flake.lock" "$state/installed-$1.lock"
+  git -C "$flake" rev-parse HEAD >"$state/installed-$1.rev"
+  root=$(git -C "$flake" rev-parse --show-toplevel)
+  dir=$(realpath --relative-to="$root" "$flake")
+  git -C "$root" status --porcelain -- "$dir" 2>/dev/null | while IFS= read -r line; do
+    path=${line:3}
+    path=${path##* -> }
+    [ "$dir" = . ] || path=${path#"$dir"/}
+    printf '%s\t%s\n' "$path" "$(file_hash "$path")"
+  done | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries' \
+    >"$state/installed-$1.dirty"
+}
+
 part_system() {
   local rc=0 name attr patch marker
   step "Évaluation du système"
   if unchanged "$flake#nixosConfigurations.$host.config.system.build.toplevel" /run/current-system; then
     echo "Système déjà à jour : rien à construire ni à activer."
     notes+=("Système déjà à jour")
-    cp -f "$flake/flake.lock" "$state/installed-system.lock"
-    git rev-parse HEAD >"$state/installed-system.rev"
+    record_installed system
     return 0
   fi
   # Un extra ne bloque jamais la mise à jour.
@@ -355,8 +386,7 @@ part_system() {
   # systemd-resolved : retour du réseau et du DNS avant la suite.
   wait_network
   if [ "$rc" -eq 0 ]; then
-    cp -f "$flake/flake.lock" "$state/installed-system.lock"
-    git rev-parse HEAD >"$state/installed-system.rev"
+    record_installed system
   fi
   return "$rc"
 }
@@ -407,8 +437,7 @@ part_home() {
     "$HOME/.local/state/nix/profiles/home-manager"; then
     echo "Home Manager déjà à jour : rien à construire ni à activer."
     notes+=("Home Manager déjà à jour")
-    cp -f "$flake/flake.lock" "$state/installed-home.lock"
-    git rev-parse HEAD >"$state/installed-home.rev"
+    record_installed home
     return 0
   fi
   step "Construction de Home Manager"
@@ -417,8 +446,7 @@ part_home() {
   step "Activation de Home Manager"
   switched=1
   home-manager switch -b home-manager-backup --flake "$flake#$hmconf" || return 1
-  cp -f "$flake/flake.lock" "$state/installed-home.lock"
-  git rev-parse HEAD >"$state/installed-home.rev"
+  record_installed home
   # Nouveautés Home Manager : ids de la génération d'avant comparés à ceux
   # de la nouvelle ; les nouvelles (pertinentes) sont gardées pour `news`.
   if [ -n "$old_ids" ] && [ -e "$news_installed" ]; then
@@ -939,21 +967,30 @@ changes() { # partie, dépôt, flake.lock relatif au dépôt, flake relatif, fla
   rev=$(cat "$state/installed-$base.rev" 2>/dev/null || git -C "$repo" rev-parse '@{u}' 2>/dev/null || true)
   local all
   all=$(jq -c '[.paths[]?[]]' "$CONFIG")
+  # Fichiers non committés à l'installation et inchangés depuis : déjà
+  # installés, modifiés encore ou ensuite committés tels quels.
+  local same="[]" f h
+  if [ -s "$state/installed-$base.dirty" ]; then
+    same=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' "$state/installed-$base.dirty" |
+      while IFS=$'\t' read -r f h; do
+        [ "$(file_hash "$f")" != "$h" ] || printf '%s\n' "$f"
+      done | jq -R -s 'split("\n") | map(select(length > 0))')
+  fi
   {
     if [ -n "$rev" ]; then
       git -C "$repo" log --format='@@%h%x09%s' --name-only --relative="$dir" "$rev..HEAD" -- "$dir" 2>/dev/null || true
     fi
-  } | jq -R -s --argjson own "$prefixes" --argjson all "$all" '
+  } | jq -R -s --argjson own "$prefixes" --argjson all "$all" --argjson same "$same" '
       split("\n@@") | map(ltrimstr("@@") | select(length > 0) | split("\n") | map(select(length > 0)))
       | map({hash: (.[0] | split("\t")[0]), subject: (.[0] | split("\t")[1:] | join("\t")),
              files: .[1:]})
-      | map(select(.files | any('"$relevant"')))
+      | map(select(.files | any(('"$relevant"') and (. as $f | $same | index($f) | not))))
       | map(del(.files))' >"$tmp/commits-$part"
   git -C "$repo" status --porcelain -- "$dir" 2>/dev/null |
-    jq -R -s --argjson own "$prefixes" --argjson all "$all" --arg dir "$dir/" '
+    jq -R -s --argjson own "$prefixes" --argjson all "$all" --argjson same "$same" --arg dir "$dir/" '
       split("\n") | map(select(length > 0))
       | map({st: .[0:2], path: (.[3:] | ltrimstr($dir))})
-      | map(select(.path | '"$relevant"') | "\(.st) \(.path)")' >"$tmp/dirty-$part"
+      | map(select((.path | '"$relevant"') and (.path as $f | $same | index($f) | not)) | "\(.st) \(.path)")' >"$tmp/dirty-$part"
   jq -n --slurpfile c "$tmp/commits-$part" --slurpfile d "$tmp/dirty-$part" \
     --argjson inputs "$(lock_diff "$lock" "$cur")" \
     '{commits: $c[0], dirty: $d[0], inputs: $inputs}'
