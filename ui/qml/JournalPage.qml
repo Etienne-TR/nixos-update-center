@@ -291,6 +291,23 @@ ColumnLayout {
                         value: Math.max(0, runDetail.buildFraction)
                     }
                     Label {
+                        visible: runCard.partRunning && (runDetail.build.building || []).length > 0
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        opacity: 0.8
+                        text: "Construction : " + (runDetail.build.building || []).map(b => b.name).slice(0, 3).join(", ")
+                    }
+                    // Dernière ligne du journal des constructions sans phases
+                    // (fetchurl : compteur de curl).
+                    Label {
+                        readonly property var lines: (runDetail.build.building || []).filter(b => !b.phase && b.lastLine)
+                        visible: runCard.partRunning && lines.length > 0
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        opacity: 0.8
+                        text: lines.map(b => (lines.length > 1 ? b.name + " : " : "") + b.lastLine).slice(0, 2).join("  ·  ")
+                    }
+                    Label {
                         visible: runCard.partRunning && !!page.run.progress
                         text: page.run.progress ? page.run.progress.label + " : " + backend.formatBytes(page.run.progress.bytes) + " téléchargés" : ""
                     }
@@ -343,6 +360,16 @@ ColumnLayout {
                         elide: Text.ElideRight
                         opacity: 0.8
                         text: "Construction : " + (page.pre.building || []).map(b => b.name).slice(0, 3).join(", ")
+                    }
+                    // Dernière ligne du journal des constructions sans phases (fetchurl :
+                    // compteur de curl), seul signe qu'un long téléchargement avance.
+                    Label {
+                        readonly property var lines: (page.pre.building || []).filter(b => !b.phase && b.lastLine)
+                        visible: backend.prebuildActive && lines.length > 0
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        opacity: 0.8
+                        text: lines.map(b => (lines.length > 1 ? b.name + " : " : "") + b.lastLine).slice(0, 2).join("  ·  ")
                     }
                 }
                 MonoText {

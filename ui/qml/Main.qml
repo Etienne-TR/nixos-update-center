@@ -560,6 +560,13 @@ ApplicationWindow {
         const expected = (b.expected || 0) + (d.expected || 0);
         return expected > 0 ? Math.min(1, ((b.done || 0) + (b.failed || 0) + (d.done || 0)) / expected) : -1;
     }
+    // Téléchargement d'une construction sans phases (fetchurl : compteur
+    // de curl, dernière ligne de son journal), seul signe qu'il avance ; en
+    // bref pour le bandeau, la ligne entière est dans le Journal.
+    readonly property string buildLine: {
+        const b = (backend.build.building || []).find(b => !b.phase && /^Téléchargement : \d+ %/.test(b.lastLine || ""));
+        return b ? b.lastLine.replace(/^Téléchargement : (\d+ %).*/, "↓ $1") : "";
+    }
     // Vérifications en cours (hors rapide) : Nix d'un côté, Flatpak de l'autre.
     readonly property var nixChecks: backend.pendingParts.filter(p => p !== "quick" && p !== "flatpak")
     readonly property bool checking: nixChecks.length > 0
@@ -596,6 +603,7 @@ ApplicationWindow {
                          // Pas l'étape d'une partie Nix : elle redirait son titre
                          // (« Mise à jour de Home Manager »).
                          : modelData.detail && !(modelData.part && (modelData.part.id === "system" || modelData.part.id === "home")) ? " · " + modelData.detail : "")
+                      + (phase && window.buildLine ? " · " + window.buildLine : "")
                 busy: active && !paused
                 stoppable: active
                 showProgress: active
