@@ -33,8 +33,8 @@ ClickableRow {
         // Action principale selon l'état : Adopter si une version plus
         // récente est en ligne, sinon Annuler l'adoption.
         if (row.adopted) actions.push({ text: "Annuler l'adoption", icon: "edit-undo-symbolic", main: !row.updatable,
-                                         enabled: !window.running && !backend.prebuildActive, run: () => backend.unadopt(i.name) });
-        if (row.updatable) actions.push({ text: "Adopter l'entrée", icon: "media-playback-start-symbolic", main: true, enabled: !window.running, run: () => backend.updateInput(i.name) });
+                                         enabled: window.idle(["run", "prebuild"]), run: () => backend.unadopt(i.name) });
+        if (row.updatable) actions.push({ text: "Adopter l'entrée", icon: "media-playback-start-symbolic", main: true, enabled: window.idle(["run"]), run: () => backend.updateInput(i.name) });
         window.showInfo(i.name, lines.filter(x => x).join("\n"), actions);
     }
 

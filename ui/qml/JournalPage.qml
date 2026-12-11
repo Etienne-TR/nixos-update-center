@@ -239,7 +239,7 @@ ColumnLayout {
         modal: true
         visible: page.current.length > 0
         onClosed: page.opened = ""
-        width: window.largeDialogWidth
+        width: window.dialogWidth
         height: window.largeDialogHeight
         padding: Kirigami.Units.largeSpacing * 1.5
         footer: RowLayout {
@@ -493,7 +493,7 @@ ColumnLayout {
                             }
                             FlatButton {
                                 visible: !!modelData.g.prev && modelData.g.gen.current
-                                enabled: !window.running
+                                enabled: window.idle(["run"])
                                 text: "Revenir à la précédente (n° " + (modelData.g.prev ? modelData.g.prev.number : "") + ")"
                                 onClicked: {
                                     const n = modelData.g.prev.number, kind = modelData.kind;

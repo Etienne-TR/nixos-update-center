@@ -338,7 +338,8 @@ file_hash() { # chemin relatif au flake
 # Partie installée : flake.lock, commit et contenu des fichiers non committés
 # à ce moment (sinon un fichier modifié resterait « à installer » tant qu'il
 # n'est pas committé). installed-<partie>.dirty : {chemin relatif au flake:
-# empreinte}.
+# empreinte}. Fichiers non suivis par git (??) exclus : Nix ne les voit
+# pas, ils ne sont donc jamais installés.
 record_installed() { # system ou home
   local root dir line path
   cp -f "$flake/flake.lock" "$state/installed-$1.lock"
@@ -346,6 +347,7 @@ record_installed() { # system ou home
   root=$(git -C "$flake" rev-parse --show-toplevel)
   dir=$(realpath --relative-to="$root" "$flake")
   git -C "$root" status --porcelain -- "$dir" 2>/dev/null | while IFS= read -r line; do
+    [ "${line:0:2}" != "??" ] || continue
     path=${line:3}
     path=${path##* -> }
     [ "$dir" = . ] || path=${path#"$dir"/}
@@ -990,6 +992,8 @@ changes() { # partie, dépôt, flake.lock relatif au dépôt, flake relatif, fla
     jq -R -s --argjson own "$prefixes" --argjson all "$all" --argjson same "$same" --arg dir "$dir/" '
       split("\n") | map(select(length > 0))
       | map({st: .[0:2], path: (.[3:] | ltrimstr($dir))})
+      # Non suivis par git (??) : invisibles pour Nix, rien à installer.
+      | map(select(.st != "??"))
       | map(select((.path | '"$relevant"') and (.path as $f | $same | index($f) | not)) | "\(.st) \(.path)")' >"$tmp/dirty-$part"
   jq -n --slurpfile c "$tmp/commits-$part" --slurpfile d "$tmp/dirty-$part" \
     --argjson inputs "$(lock_diff "$lock" "$cur")" \
@@ -1283,9 +1287,14 @@ cmd_pending() {
   local uncommitted
   uncommitted=$(git -C "$repo" status --porcelain -- "$dir" 2>/dev/null |
     jq -R -s --arg dir "$dir/" 'split("\n") | map(select(length > 0) | "\(.[0:2]) \(.[3:] | ltrimstr($dir))")')
+  # Fichiers non suivis par git, un par un (dossiers dépliés) : ignorés par
+  # Nix tant qu'ils ne sont pas ajoutés (git add).
+  local untracked
+  untracked=$(git -C "$repo" status --porcelain --untracked-files=all -- "$dir" 2>/dev/null |
+    jq -R -s --arg dir "$dir/" 'split("\n") | map(select(startswith("?? ")) | .[3:] | ltrimstr($dir))')
   # Date de dernière modification de chacun (fichier supprimé : absent).
   local uncommitted_times f
-  uncommitted_times=$(jq -r '.[] | .[3:]' <<<"$uncommitted" | while IFS= read -r f; do
+  uncommitted_times=$( { jq -r '.[] | .[3:]' <<<"$uncommitted"; jq -r '.[]' <<<"$untracked"; } | while IFS= read -r f; do
     [ -e "$flake/$f" ] && printf '%s\t%s\n' "$f" "$(stat -c %Y "$flake/$f")"
   done | jq -R 'split("\t") | {key: .[0], value: (.[1] | tonumber)}' | jq -s 'from_entries')
 
@@ -1312,7 +1321,7 @@ cmd_pending() {
     --arg tsys "$target_sys" --arg thome "$target_home" --arg head "$head" --arg dirty "$dirty_hash" \
     --arg sysb "$built_sys" --arg homeb "$built_home" \
     --argjson upstream "$upstream" --argjson uptime "$upstream_time" --argjson upok "$upstream_ok" \
-    --argjson unpushed "$unpushed" --argjson uncommitted "$uncommitted" --argjson uncommittedTimes "$uncommitted_times" \
+    --argjson unpushed "$unpushed" --argjson uncommitted "$uncommitted" --argjson untracked "$untracked" --argjson uncommittedTimes "$uncommitted_times" \
     --argjson errors "$(jq -R . "$state/pending-errors.tmp" 2>/dev/null | jq -s .)" '
     { time: $time, quickTime: $quickTime, quick: $quick, head: $head, dirtyHash: $dirty,
       apply: {
@@ -1323,7 +1332,7 @@ cmd_pending() {
         flake: ($flakech | {commits, dirty}) },
       upstream: {checked: $upok, inputs: $upstream, time: $uptime},
       unpushed: $unpushed,
-      uncommitted: $uncommitted, uncommittedTimes: $uncommittedTimes, errors: $errors }' |
+      uncommitted: $uncommitted, untracked: $untracked, uncommittedTimes: $uncommittedTimes, errors: $errors }' |
     tee "$state/pending.json.tmp"
   # Assemblage en échec : l'ancien pending.json reste (pas de fichier vide).
   if [ -s "$state/pending.json.tmp" ]; then
@@ -1595,14 +1604,23 @@ start_flatpak_download() {
     echo "Lancement du téléchargement des Flatpaks impossible."
 }
 
-cmd_start_prebuild() { # [--nix | --flatpak] : une seule des deux préparations
-  local nix=1 fp=1
-  case "${1:-}" in
-    --nix) fp="" ;;
-    --flatpak) nix="" ;;
-    "") ;;
-    *) die "option inconnue : $1" ;;
-  esac
+# --flake : adopter d'abord toutes les nouvelles versions des entrées (une
+# exécution, comme la routine), puis préparer avec le flake.lock obtenu.
+cmd_start_prebuild() { # [--flake] [--nix | --flatpak] : une seule des deux préparations
+  local nix=1 fp=1 adopt=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --nix) fp="" ;;
+      --flatpak) nix="" ;;
+      --flake) adopt=1 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+    shift
+  done
+  if [ -n "$adopt" ] && ! "$NAME" --flake; then
+    notify dialog-warning-symbolic "Mise à jour du système" "L'adoption des nouvelles versions a échoué : préparation annulée."
+    return 1
+  fi
   if [ -n "$nix" ]; then
     mkdir -p "$(dirname "$pending_file")"
     touch "$pending_file"
@@ -1648,6 +1666,26 @@ cmd_unadopt() { # [ENTRÉE] : une seule entrée, sinon toutes
   # Nœuds devenus inutiles retirés, le reste inchangé.
   nix flake lock >/dev/null 2>&1 || true
   echo "Adoption de $name annulée."
+}
+
+# Ajoute à git (git add) des fichiers non suivis du flake, pour que Nix
+# les voie ; sans argument : tous. Seulement des fichiers non suivis.
+cmd_git_add() { # [CHEMIN…] relatifs au flake
+  cd "$flake" || die "dossier de configuration introuvable : $flake"
+  local -a all=() files=()
+  local f
+  mapfile -t all < <(git ls-files --others --exclude-standard)
+  if [ "$#" -eq 0 ]; then
+    files=("${all[@]}")
+  else
+    for f in "$@"; do
+      printf '%s\n' "${all[@]}" | grep -Fqx -- "$f" || die "pas un fichier non suivi du flake : $f"
+      files+=("$f")
+    done
+  fi
+  [ "${#files[@]}" -gt 0 ] || { echo "Aucun fichier non suivi."; return 0; }
+  git add -- "${files[@]}"
+  echo "Ajoutés à git : ${files[*]}"
 }
 
 cmd_stop_prebuild() {
@@ -1717,6 +1755,7 @@ case "$cmd" in
   start-prebuild) cmd_start_prebuild "$@" ;;
   stop-prebuild) cmd_stop_prebuild ;;
   unadopt) cmd_unadopt "$@" ;;
+  git-add) cmd_git_add "$@" ;;
   slow) cmd_slow ;;
   pause-prebuild) cmd_pause_prebuild ;;
   resume-prebuild) cmd_resume_prebuild ;;

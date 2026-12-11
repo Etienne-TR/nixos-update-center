@@ -8,8 +8,10 @@ Frame {
     id: card
     property string title
     property string subtitle
-    // Pastille juste après le titre (état de la section).
+    // Juste après le titre : ✓ ou ? (état, en couleur), sinon une étiquette
+    // (ce qui attend).
     property string badge
+    readonly property bool badgeIsStatus: badge === "✓" || badge === "?"
     // Étiquette d'état après la pastille (ex. « préparée »), ou rien.
     property string tag
     property color badgeColor: Kirigami.Theme.textColor
@@ -17,9 +19,19 @@ Frame {
     // Assez large pour que le fond de survol des lignes (qui déborde de
     // largeSpacing) garde une marge avec le bord de la carte.
     padding: Kirigami.Units.largeSpacing * 2
+    // Section sans cadre (posée sur la page) : pas de marge intérieure,
+    // sauf sur les côtés le débord du fond de survol des lignes (comme les
+    // listes des autres onglets, sinon coupé par le bord de la page), et
+    // au-dessus du titre de quoi séparer les sections sans trait.
+    property bool flat: false
+    leftPadding: flat ? Kirigami.Units.largeSpacing : padding
+    rightPadding: flat ? Kirigami.Units.largeSpacing : padding
+    topPadding: flat ? Kirigami.Units.largeSpacing * 2 : padding
+    bottomPadding: flat ? 0 : padding
     // À plat, comme le reste : fond légèrement teinté, bordure discrète,
     // arrondi commun.
     background: Rectangle {
+        visible: !card.flat
         radius: window.cornerRadius
         color: Qt.alpha(Kirigami.Theme.textColor, 0.03)
         border.width: 1
@@ -38,6 +50,8 @@ Frame {
         // disparaisse avec lui.
         spacing: 0
 
+        // Ligne de titre : titre (avec ce qui attend, entre parenthèses)
+        // et, à droite, les actions, centrées sur le titre seul.
         RowLayout {
             Layout.fillWidth: true
             // Ligne de titre un peu plus haute, même sans bouton.
@@ -48,27 +62,41 @@ Frame {
                 font.bold: true
                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2
             }
+            // ✓ et ? : état, en couleur. Sinon ce qui attend (« 2 à
+            // installer »…) : étiquette teintée de badgeColor.
             Label {
-                visible: card.badge.length > 0
+                visible: card.badgeIsStatus
                 text: card.badge
                 color: card.badgeColor
                 font.bold: true
             }
             Tag {
+                visible: card.badge.length > 0 && !card.badgeIsStatus
+                text: card.badge
+                tinted: true
+                tint: card.badgeColor
+            }
+            Tag {
                 visible: card.tag.length > 0
                 text: card.tag
             }
-            Label {
-                Layout.fillWidth: true
-                text: card.subtitle
-                opacity: 0.7
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-            }
+            Item { Layout.fillWidth: true }
             RowLayout {
                 id: actionsRow
                 spacing: Kirigami.Units.smallSpacing
             }
+        }
+        // Sous le titre, la date (vérifiée, installée…) : remontée vers le
+        // titre (la ligne de titre a la hauteur des boutons), plus d'air
+        // dessous avant le contenu.
+        Label {
+            id: subtitleLabel
+            visible: card.title.length > 0 && card.subtitle.length > 0
+            Layout.fillWidth: true
+            Layout.topMargin: -Kirigami.Units.smallSpacing
+            text: card.subtitle
+            opacity: 0.6
+            elide: Text.ElideRight
         }
         ColumnLayout {
             id: inner
@@ -78,7 +106,8 @@ Frame {
             // seulement à masquer un contenu qui serait visible.
             visible: card.bodyVisible
             Layout.fillWidth: true
-            Layout.topMargin: implicitHeight > 0 && card.title.length > 0 ? Kirigami.Units.smallSpacing : 0
+            Layout.topMargin: implicitHeight > 0 && card.title.length > 0
+                ? (subtitleLabel.visible ? Kirigami.Units.largeSpacing : Kirigami.Units.smallSpacing) : 0
             // Pas d'espace entre les lignes : même pas que les listes des
             // autres onglets (la hauteur de ligne suffit).
             spacing: 0

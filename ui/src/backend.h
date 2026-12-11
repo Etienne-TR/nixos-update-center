@@ -82,16 +82,6 @@ class Backend : public QObject {
   QStringList pendingParts() const { return m_pendingParts; }
   QString checkLog() const { return m_checkLog; }
   bool flatpakPaused() const { return m_flatpakPaused; }
-  // Cette partie (system, home, config, flake, flatpak) est-elle en cours
-  // de vérification (seule ou dans une complète) ?
-  Q_INVOKABLE bool checking(const QString &part) const {
-    if (m_pendingParts.contains(part) || m_pendingParts.contains("all")) return true;
-    // « nix » couvre la config et le flake ; « all » : la recherche complète
-    // (les deux, Nix et Flatpak).
-    if (part == "all") return !m_pendingParts.isEmpty() && m_pendingParts != QStringList{"quick"};
-    if (part != "flatpak" && m_pendingParts.contains("nix")) return true;
-    return part == "config" && (m_pendingParts.contains("system") || m_pendingParts.contains("home"));
-  }
   int pendingCount() const;
   QVariantList history() const { return m_history; }
   QVariantMap generations() const { return m_generations; }
@@ -119,6 +109,8 @@ class Backend : public QObject {
   // Annule les adoptions pas encore installées (flake.lock committé) :
   // toutes, ou une seule entrée.
   Q_INVOKABLE void unadopt(const QString &name = {});
+  // git add de fichiers non suivis du flake (vide : tous).
+  Q_INVOKABLE void gitAdd(const QStringList &paths = {});
   Q_INVOKABLE void refreshRoutine();
   Q_INVOKABLE void checkFlatpakHistory(const QString &ref);
   Q_INVOKABLE void saveRoutine(const QVariantMap &routine);

@@ -40,6 +40,9 @@ qt_add_qml_module(${APP_NAME}-ui
     qml/IconAction.qml
     qml/Card.qml
     qml/MonoText.qml
+    qml/ListDialog.qml
+    qml/OpenListRow.qml
+    qml/MenuDivider.qml
 )
 
 target_link_libraries(${APP_NAME}-ui PRIVATE

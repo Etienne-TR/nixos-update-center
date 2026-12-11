@@ -12,10 +12,10 @@ ApplicationWindow {
     // sélecteurs, lignes survolées) ; les pastilles intérieures des
     // sélecteurs sont concentriques (cet arrondi moins leur marge).
     readonly property int cornerRadius: Math.round(Kirigami.Units.cornerRadius)
-    // Dimensions communes des fenêtres par-dessus les onglets : petites
-    // (fiche, confirmation) et grandes (listes, journaux).
-    readonly property real smallDialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 32)
-    readonly property real largeDialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 40)
+    // Dimensions communes des fenêtres par-dessus les onglets : une seule
+    // largeur pour toutes (fiches, confirmations, listes, journaux) ; hauteur
+    // maximale (listes, journaux).
+    readonly property real dialogWidth: Math.min(width - 2 * Kirigami.Units.gridUnit, Kirigami.Units.gridUnit * 36)
     readonly property real largeDialogHeight: height - 2 * Kirigami.Units.gridUnit
     title: backend.title
     width: 820
@@ -123,7 +123,7 @@ ApplicationWindow {
         x: Math.round((parent.width - width) / 2)
         y: Math.round(parent.height * 0.22)
         modal: true
-        width: window.smallDialogWidth
+        width: window.dialogWidth
         padding: Kirigami.Units.largeSpacing * 2
         header: Label {
             text: confirm.title
@@ -168,7 +168,7 @@ ApplicationWindow {
         x: Math.round((parent.width - width) / 2)
         y: Math.round(parent.height * 0.22)
         modal: true
-        width: window.smallDialogWidth
+        width: window.dialogWidth
         padding: Kirigami.Units.largeSpacing * 2
         header: Label {
             text: info.title
@@ -232,7 +232,7 @@ ApplicationWindow {
         property alias text: logText.text
         anchors.centerIn: parent
         modal: true
-        width: window.largeDialogWidth
+        width: window.dialogWidth
         height: window.largeDialogHeight
         footer: RowLayout {
             Item { Layout.fillWidth: true }
@@ -293,18 +293,6 @@ ApplicationWindow {
                     if (currentIndex === 3) backend.refreshRoutine();
                 }
             }
-            // Tout vérifier, à droite des onglets (chaque carte a aussi le
-            // sien) ; la recherche en cours s'affiche dans le bandeau du bas.
-            IconAction {
-                visible: tabs.currentIndex === 0
-                // Aligné sur les flèches des cartes : retrait intérieur des
-                // cartes (la marge de la fenêtre est commune).
-                Layout.rightMargin: Kirigami.Units.largeSpacing * 2 + 1
-                iconName: "view-refresh-symbolic"
-                // pendingParts lu : liaison réévaluée (checking() est du C++).
-                enabled: backend.pendingParts.length >= 0 && !backend.checking("all")
-                onClicked: backend.refreshPending()
-            }
         }
     }
 
@@ -330,22 +318,17 @@ ApplicationWindow {
         readonly property bool expanded: window.expandedStrip === taskId && taskId.length > 0
         position: ToolBar.Footer
         Layout.fillWidth: true
-        // Côtés : la marge de la fenêtre plus le retrait intérieur des
-        // cartes, pour que l'indicateur et le texte s'alignent sur le
-        // contenu des cartes, et les icônes sur leurs flèches ; haut et bas
+        // Côtés : la marge de la fenêtre plus le retrait des sections, pour
+        // que l'indicateur et le texte s'alignent sur leur contenu (et sur la
+        // barre d'action), et les icônes sur leurs flèches ; haut et bas
         // comme la barre d'onglets.
         // Fond à plat, légèrement teinté de la couleur d'accent : une action
-        // en cours ; trait discret au-dessus pour le séparer du contenu.
+        // en cours (sans trait).
         background: Rectangle {
             color: Qt.alpha(Kirigami.Theme.highlightColor, 0.10)
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Qt.alpha(Kirigami.Theme.textColor, 0.10)
-            }
         }
-        leftPadding: window.margin + Kirigami.Units.largeSpacing * 2
-        rightPadding: window.margin + Kirigami.Units.largeSpacing * 2
+        leftPadding: window.margin + Kirigami.Units.largeSpacing
+        rightPadding: window.margin + Kirigami.Units.largeSpacing
         topPadding: Kirigami.Units.smallSpacing * 1.5
         bottomPadding: Kirigami.Units.smallSpacing * 1.5
         // Terminal de l'action, relu chaque seconde quand le bandeau est
@@ -569,11 +552,39 @@ ApplicationWindow {
     }
     // Vérifications en cours (hors rapide) : Nix d'un côté, Flatpak de l'autre.
     readonly property var nixChecks: backend.pendingParts.filter(p => p !== "quick" && p !== "flatpak")
-    readonly property bool checking: nixChecks.length > 0
-    readonly property bool flatpakBusy: backend.flatpakRun.active === true
-        || (window.running && (backend.run.parts || []).some(p => p.id === "flatpak" && p.state === "running"))
+    // Actions en cours → état des boutons. Chaque action en cours publie
+    // des jetons ; un bouton liste ceux qui le bloquent, sans connaître
+    // les actions : enabled: window.idle(["run", "check:nix"]).
+    //   run       mise à jour, adoption ou retour arrière (Nix, et Flatpak
+    //             si elle en a une partie)
+    //   prebuild  préparation Nix
+    //   flatpak   installation ou téléchargement Flatpak, seul ou dans run
+    //   check:<partie>  recherche : nix ⊃ config ⊃ system, home ; nix ⊃
+    //             flake ; flatpak. Une recherche active aussi ses parties et
+    //             ses parents (elles se recouvrent) ; « check » : n'importe
+    //             laquelle (hors rapide).
+    readonly property var activity: {
+        const a = {};
+        if (window.running) a.run = true;
+        if (backend.prebuildActive) a.prebuild = true;
+        if (backend.flatpakRun.active === true || (window.running && (backend.run.parts || [])
+                .some(p => p.id === "flatpak" && (p.state === "running" || p.state === "pending"))))
+            a.flatpak = true;
+        const children = { all: ["nix", "flatpak"], nix: ["config", "flake"], config: ["system", "home"] };
+        const parent = { config: "nix", flake: "nix", system: "config", home: "config" };
+        const mark = k => { a["check:" + k] = true; (children[k] || []).forEach(mark); };
+        for (const p of backend.pendingParts) {
+            if (p === "quick") continue;
+            mark(p);
+            for (let q = parent[p]; q; q = parent[q]) a["check:" + q] = true;
+            a.check = true;
+        }
+        return a;
+    }
+    function idle(blockers) { return !blockers.some(b => window.activity[b] === true); }
     footer: ColumnLayout {
-        spacing: 0
+        // Bandeaux empilés séparés par un filet du fond de la fenêtre.
+        spacing: 1
         visible: tabs.currentIndex !== window.journalTab
         // Un bandeau par action en cours : celles du Journal (une mise à
         // jour complète : une action par partie), plus les recherches.
@@ -630,6 +641,79 @@ ApplicationWindow {
                 text: window.stripLabel(modelData) + "…"
             }
         }
+        // Barre d'action de Mises à jour, tout en bas (les bandeaux de suivi
+        // s'empilent au-dessus) : ce qui attend, tout installer, tout
+        // vérifier. Toujours là sur cet onglet : pendant une installation
+        // Nix, l'action principale seule est grisée (le menu dit pourquoi).
+        // Fond neutre comme la barre d'onglets ; aligné sur les sections.
+        ToolBar {
+            id: actionBar
+            readonly property var pp: pendingPage
+            visible: tabs.currentIndex === 0
+            Layout.fillWidth: true
+            background: Rectangle { color: Qt.alpha(Kirigami.Theme.textColor, 0.05) }
+            leftPadding: window.margin + Kirigami.Units.largeSpacing
+            rightPadding: window.margin + Kirigami.Units.largeSpacing
+            topPadding: Kirigami.Units.smallSpacing * 1.5
+            bottomPadding: Kirigami.Units.smallSpacing * 1.5
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.smallSpacing
+                Label {
+                    text: actionBar.pp.updateCount === 0 ? "Tout est à jour"
+                        : actionBar.pp.updateCount + (actionBar.pp.updateCount > 1 ? " mises à jour" : " mise à jour")
+                    font.bold: true
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: Kirigami.Units.smallSpacing
+                    elide: Text.ElideRight
+                    opacity: 0.6
+                    text: actionBar.pp.summary
+                }
+                // Rien d'autre que des versions en ligne : l'action
+                // principale les adopte et installe.
+                SplitButton {
+                    visible: actionBar.pp.installable || actionBar.pp.toAdopt > 0
+                    mainEnabled: !window.running && window.idle(["flatpak"]) && (actionBar.pp.installable || window.idle(["prebuild"]))
+                    iconName: "media-playback-start-symbolic"
+                    text: actionBar.pp.installable ? "Tout installer" : "Tout adopter et installer"
+                    highlighted: true
+                    onClicked: actionBar.pp.installable ? backend.startUpdate([]) : actionBar.pp.adoptAndInstallAll()
+                    // Par étape : préparer (rien ne change sur le système),
+                    // puis installer.
+                    MenuDivider { title: "Préparation" }
+                    // Préparer Nix (construire) et les Flatpaks (télécharger)
+                    // sans rien installer.
+                    MenuEntry {
+                        text: "Tout préparer sans installer"
+                        enabled: !window.running && window.idle(["prebuild"])
+                            && (actionBar.pp.prep === "stale" || (actionBar.pp.flatpaks.length > 0 && !actionBar.pp.fpDownloaded))
+                        reason: window.running ? "installation en cours" : !window.idle(["prebuild"]) ? "en cours" : "déjà préparé"
+                        onTriggered: backend.startPrebuild()
+                    }
+                    MenuEntry {
+                        text: "Tout adopter et tout préparer"
+                        enabled: !window.running && actionBar.pp.toAdopt > 0 && window.idle(["prebuild"])
+                        reason: window.running ? "installation en cours" : actionBar.pp.toAdopt === 0 ? "rien à adopter" : "préparation en cours"
+                        onTriggered: backend.startPrebuild(["--flake"])
+                    }
+                    MenuDivider { title: "Installation" }
+                    MenuEntry {
+                        text: "Tout adopter et tout installer"
+                        enabled: !window.running && actionBar.pp.toAdopt > 0 && window.idle(["prebuild"])
+                        reason: window.running ? "installation en cours" : actionBar.pp.toAdopt === 0 ? "rien à adopter" : "préparation en cours"
+                        onTriggered: actionBar.pp.adoptAndInstallAll()
+                    }
+                }
+                // Tout vérifier (chaque section a aussi le sien).
+                IconAction {
+                    iconName: "view-refresh-symbolic"
+                    enabled: window.idle(["run", "check"])
+                    onClicked: backend.refreshPending()
+                }
+            }
+        }
     }
 
     StackLayout {
@@ -638,7 +722,7 @@ ApplicationWindow {
         anchors.margins: window.margin
         anchors.topMargin: window.margin
         currentIndex: tabs.currentIndex
-        PendingPage {}
+        PendingPage { id: pendingPage }
         GenerationsPage {}
         JournalPage { id: journalPage }
         SettingsPage {}

@@ -399,6 +399,13 @@ void Backend::unadopt(const QString &name) {
   });
 }
 
+void Backend::gitAdd(const QStringList &paths) {
+  runEngine(QStringList{"git-add"} + paths, [this](int code, const QByteArray &out) {
+    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    refreshPending(false);
+  });
+}
+
 void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"--stop"}); }
 void Backend::startPrebuild(const QStringList &args) { engine(QStringList{"start-prebuild"} + args); }
 void Backend::stopPrebuild() { engine({"stop-prebuild"}); }

@@ -215,7 +215,7 @@ ColumnLayout {
             historyList.forceActiveFocus();
         }
         onClosed: { isOpen = false; page.opened = ""; }
-        width: window.largeDialogWidth
+        width: window.dialogWidth
         // Hauteur fixe, basse (environ six versions, défilement au-delà),
         // quel que soit leur nombre : le bouton reste près de la liste.
         height: Math.min(window.largeDialogHeight,
@@ -341,7 +341,7 @@ ColumnLayout {
                 text: !history.pick ? "" : history.flat
                     ? "Réinstaller la version " + (history.pick.version || page.ofDate(history.pick.time))
                     : "Réactiver la génération " + history.pick.number
-                enabled: history.flat ? !(backend.flatpakRun.active === true) : !window.running
+                enabled: window.idle([history.flat ? "flatpak" : "run"])
                 onClicked: {
                     const it = history.pick;
                     history.close();

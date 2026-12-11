@@ -3,10 +3,11 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-// Bouton divisé d'un seul tenant : un cadre arrondi, l'action principale à
-// gauche, une flèche à droite (menu), séparées par un trait discret qui ne
-// touche pas les bords. Survol : fond léger sur la partie visée seulement.
-Rectangle {
+// Bouton divisé : deux segments accolés, l'action principale à gauche, une
+// flèche à droite (menu), séparés par un petit écart (le fond de la page),
+// sans trait ; coins extérieurs arrondis, intérieurs à peine. Chaque segment
+// a son fond (plus foncé au survol, pâle s'il est grisé).
+Item {
     id: sb
     property string text
     property string iconName
@@ -14,6 +15,13 @@ Rectangle {
     property string arrowTooltip
     // Flèche (menu) affichée ou non.
     property bool hasMenu: true
+    // Action principale de la vue : teintée de la couleur d'accent, comme
+    // FlatButton.highlighted.
+    property bool highlighted: false
+    // Action principale seule grisée (rien à faire) : la flèche et son menu
+    // restent utilisables.
+    property bool mainEnabled: true
+    readonly property color base: highlighted ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
     // Entrées du menu : MenuEntry.
     default property alias menuItems: menu.contentData
     signal clicked()
@@ -21,44 +29,40 @@ Rectangle {
     readonly property int pad: Kirigami.Units.smallSpacing
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
-    radius: window.cornerRadius
-    // À plat, comme FlatButton : fond teinté, sans bordure.
-    color: Qt.alpha(Kirigami.Theme.textColor, 0.08)
+    readonly property real radius: window.cornerRadius
+    readonly property real innerRadius: 2
 
-    // Fond de survol d'une partie : un seul rectangle (une seule couche de
-    // transparence, pas de zone plus foncée), arrondi côté extérieur et
-    // coupé net côté intérieur, contre le trait de séparation.
-    component Hover: Item {
-        property bool shown
-        property bool leftSide
-        anchors.fill: parent
-        visible: shown
-        clip: true
-        Rectangle {
-            // Débord côté intérieur, masqué par clip : coins carrés là.
-            width: parent.width + radius
-            height: parent.height
-            x: parent.leftSide ? 0 : -radius
-            radius: sb.radius
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.06)
-        }
+    // Fond d'un segment, à plat comme FlatButton : teinté, plus foncé au
+    // survol et à l'appui, pâle s'il est grisé.
+    function segmentColor(on, active) {
+        return Qt.alpha(sb.base, !on || !sb.enabled ? 0.05
+                                 : active ? (sb.highlighted ? 0.34 : 0.14)
+                                 : (sb.highlighted ? 0.25 : 0.08));
     }
 
     RowLayout {
         id: row
-        spacing: 0
+        spacing: 2
         AbstractButton {
             id: main
+            enabled: sb.mainEnabled
             hoverEnabled: true
             implicitWidth: mainRow.implicitWidth + 2 * Kirigami.Units.largeSpacing
             implicitHeight: mainRow.implicitHeight + 2 * sb.pad
             onClicked: sb.clicked()
-            background: Hover { shown: main.hovered || main.pressed; leftSide: true }
+            background: Rectangle {
+                topLeftRadius: sb.radius
+                bottomLeftRadius: sb.radius
+                topRightRadius: sb.hasMenu ? sb.innerRadius : sb.radius
+                bottomRightRadius: sb.hasMenu ? sb.innerRadius : sb.radius
+                color: sb.segmentColor(main.enabled, main.hovered || main.pressed)
+            }
             contentItem: Item {
                 RowLayout {
                     id: mainRow
                     anchors.centerIn: parent
                     spacing: Kirigami.Units.smallSpacing
+                    opacity: main.enabled ? 1 : 0.5
                     Kirigami.Icon {
                         visible: sb.iconName.length > 0
                         source: sb.iconName
@@ -74,23 +78,26 @@ Rectangle {
             ToolTip.delay: 500
             ToolTip.text: sb.tooltip
         }
-        // Séparateur discret.
-        Rectangle {
-            visible: sb.hasMenu
-            implicitWidth: 1
-            Layout.fillHeight: true
-            Layout.topMargin: sb.pad
-            Layout.bottomMargin: sb.pad
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.2)
-        }
         AbstractButton {
             id: arrow
             visible: sb.hasMenu
             hoverEnabled: true
             implicitWidth: Kirigami.Units.iconSizes.small + 2 * sb.pad + 2
             implicitHeight: main.implicitHeight
-            onClicked: menu.popup(sb, sb.width - menu.width, sb.height)
-            background: Hover { shown: arrow.hovered || arrow.pressed || menu.visible; leftSide: false }
+            // Menu ouvert : un clic sur la flèche le ferme. Le menu se ferme
+            // déjà à l'appui (clic hors de lui) : sans ce délai, le relâché
+            // le rouvrirait aussitôt.
+            onClicked: {
+                if (menu.visible) menu.close();
+                else if (Date.now() - menu.closedAt > 300) menu.open();
+            }
+            background: Rectangle {
+                topLeftRadius: sb.innerRadius
+                bottomLeftRadius: sb.innerRadius
+                topRightRadius: sb.radius
+                bottomRightRadius: sb.radius
+                color: sb.segmentColor(true, arrow.hovered || arrow.pressed || menu.visible)
+            }
             contentItem: Item {
                 Kirigami.Icon {
                     anchors.centerIn: parent
@@ -106,5 +113,14 @@ Rectangle {
             ToolTip.text: sb.arrowTooltip
         }
     }
-    LineMenu { id: menu }
+    // Aligné à droite sur le bouton, juste dessous. Position liée à la
+    // largeur (et non calculée à l'ouverture) : celle-ci, ajustée aux
+    // entrées, n'est connue qu'une fois le menu affiché.
+    LineMenu {
+        id: menu
+        x: sb.width - width
+        y: sb.height
+        property real closedAt: 0
+        onClosed: closedAt = Date.now()
+    }
 }

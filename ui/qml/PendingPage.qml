@@ -3,15 +3,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-// Ce qui attend d'être installé, par domaine (NixOS et Home Manager,
-// Flatpaks), chacun avec sa préparation et son installation ; en tête, de
-// quoi tout installer d'un coup.
-ScrollView {
-    ScrollBar.vertical: FlatScrollBar {}
-    ScrollBar.horizontal: FlatScrollBar {}
+// Ce qui attend d'être installé : à plat et défilant, chaque domaine
+// (entrées du flake, NixOS et Home Manager, Flatpaks) avec sa préparation et
+// son installation. L'ensemble (tout installer, tout vérifier) est dans la
+// barre d'action en bas de la fenêtre (Main.qml).
+Item {
     id: page
-    contentWidth: availableWidth
-    clip: true
 
     readonly property var pending: backend.pending
     readonly property var apply: pending.apply || {}
@@ -22,11 +19,17 @@ ScrollView {
     // Toujours « actuelle → disponible » : version du paquet principal de
     // l'entrée quand elle en a une, et date du commit (avec l'heure si c'est
     // le même jour) ; plus le nombre de commits quand GitHub le donne.
-    // backend.checking() est une fonction C++ : appelée seule dans une
-    // liaison, QML ne sait pas quand la réévaluer (le bouton restait actif
-    // pendant la vérification). La lecture de pendingParts l'y oblige.
-    function checking(part) {
-        return backend.pendingParts.length >= 0 && backend.checking(part);
+    // Adopte toutes les versions en ligne puis installe tout (le flake
+    // passe en premier dans l'exécution ; --flatpak ignoré s'ils sont
+    // désactivés).
+    function adoptAndInstallAll() {
+        backend.startUpdate(["--flake", "--system", "--home", "--flatpak"]);
+    }
+    // « 1.2 → 1.3 », « ajouté (1.3) », « retiré »…
+    function packageChange(p) {
+        return p.kind.startsWith("A") ? "ajouté" + (p.change !== "<none>" ? " (" + p.change + ")" : "")
+             : p.kind.startsWith("R") ? "retiré"
+             : p.change + (p.kind.startsWith("D") ? " (version plus ancienne)" : "");
     }
     function revLabel(input) {
         // Retard de la révision que tu as sur la plus récente, en jours
@@ -75,12 +78,19 @@ ScrollView {
     // Titre de liste et ligne d'élément de la carte Configuration.
     // Titre de niveau 2 : demi-gras (moins fort que le gras), avec de
     // l'espace au-dessus.
+    // Air au-dessus du texte d'une ligne de liste (texte centré dans la
+    // hauteur commune des lignes) : retrait d'un sous-titre qui ouvre une
+    // section, pour que son texte tombe comme la première ligne des autres.
+    FontMetrics { id: fm }
+    readonly property real firstGap: Math.max(0, (Kirigami.Units.gridUnit * 1.6 - fm.height) / 2)
     component Heading: Label {
         Layout.topMargin: Kirigami.Units.largeSpacing
         // Un peu d'air avant la liste (les cartes n'espacent plus leurs
         // lignes).
         Layout.bottomMargin: Kirigami.Units.smallSpacing
-        font.weight: 650  // entre demi-gras (600) et gras (700)
+        // Sous-titre discret : bien en dessous des titres de section.
+        font.weight: 600
+        opacity: 0.7
     }
     // Ligne simple d'une liste : même hauteur que les lignes cliquables.
     component ListLine: ClickableRow {
@@ -117,382 +127,512 @@ ScrollView {
     readonly property var flatpaks: pending.flatpaks || []
     // Flatpaks en cours d'installation : seuls (flatpak-update) ou dans une
     // mise à jour complète.
-    readonly property bool flatpakBusy: backend.flatpakRun.active === true
-        || (window.running && (backend.run.parts || []).some(p => p.id === "flatpak" && (p.state === "running" || p.state === "pending")))
     // Dernier passage Flatpak : un téléchargement réussi (préparation)
     // depuis la dernière installation ?
     readonly property var fpLast: ((backend.flatpakRun.parts || [])[0]) || {}
     readonly property bool fpDownloaded: fpLast.id === "flatpak_download" && backend.flatpakRun.state === "success"
 
-    ColumnLayout {
-        width: page.availableWidth
-        spacing: Kirigami.Units.largeSpacing
+    // ── Ensemble, pour la barre d'action en bas de la fenêtre (Main.qml) :
+    // ce qui attend, et de quoi tout installer d'un coup. ──
+    // De quoi installer sans adopter (config à appliquer, Flatpaks).
+    readonly property bool installable: confCard.needsApply || flatpaks.length > 0
+    readonly property int toAdopt: confCard.online.length
+    // Une par élément : la configuration Nix, chaque Flatpak, chaque entrée
+    // à adopter.
+    readonly property int updateCount: (confCard.needsApply ? 1 : 0) + flatpaks.length + toAdopt
+    // Une même forme par action : « Configuration Nix et 2 Flatpaks à
+    // installer · 2 entrées du flake à adopter ».
+    readonly property string summary: {
+        const install = [confCard.needsApply ? "configuration Nix" : "",
+                         flatpaks.length > 0 ? flatpaks.length + " Flatpak" + (flatpaks.length > 1 ? "s" : "") : ""]
+                        .filter(x => x);
+        const groups = [];
+        if (install.length) groups.push(install.join(" et ") + " à installer");
+        if (toAdopt > 0)
+            groups.push(toAdopt + (toAdopt > 1 ? " entrées du flake" : " entrée du flake") + " à adopter");
+        const t = groups.join(" · ");
+        return t ? t[0].toUpperCase() + t.slice(1) : "";
+    }
 
-        // ── Ensemble : tout installer d'un coup (NixOS, Home Manager,
-        // Flatpaks) ; « Tout vérifier » est la flèche de la barre d'onglets.
-        RowLayout {
-            Layout.fillWidth: true
-            visible: confCard.needsApply || page.flatpaks.length > 0
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                opacity: 0.7
-                text: {
-                    const n = [confCard.needsApply ? "configuration Nix" : "",
-                               page.flatpaks.length > 0 ? page.flatpaks.length + " Flatpak" + (page.flatpaks.length > 1 ? "s" : "") : ""]
-                              .filter(x => x);
-                    return "À installer : " + n.join(", ");
+    ScrollView {
+        id: scroll
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        ScrollBar.vertical: FlatScrollBar {}
+        ScrollBar.horizontal: FlatScrollBar {}
+        contentWidth: availableWidth
+        clip: true
+
+        ColumnLayout {
+            width: scroll.availableWidth
+            spacing: Kirigami.Units.largeSpacing
+
+            // ── Entrées du flake : disponibles en ligne et adoptées (dans
+            // flake.lock, pas encore installées), dans une même liste avec leur
+            // état ; l'action principale de chaque fiche suit l'état. Avant
+            // NixOS : on adopte, puis on installe. ──
+            Card {
+                id: flakeCard
+                flat: true
+                readonly property var online: confCard.online
+                readonly property var adopted: confCard.lockInputs
+                function askUnadopt() {
+                    const many = adopted.length > 1;
+                    window.ask("Annulation de l'adoption",
+                        "flake.lock revient à sa version committée ; " + (many ? "ces entrées redeviennent" : "cette entrée redevient")
+                        + " des versions en ligne, à adopter plus tard.",
+                        () => backend.unadopt(), many ? "Annuler les adoptions" : "Annuler l'adoption");
                 }
-            }
-            FlatButton {
-                icon.name: "media-playback-start-symbolic"
-                text: "Tout installer"
-                enabled: !window.running && !page.flatpakBusy
-                onClicked: backend.startUpdate([])
-            }
-        }
-
-        // ── NixOS et Home Manager : le dépôt face à ce qui est installé,
-        // les nouvelles versions en ligne, la préparation. ──
-        Card {
-            id: confCard
-            readonly property var sys: page.apply.system || {}
-            readonly property var home: page.apply.home || {}
-            readonly property bool anyChanged: sys.changed === true || home.changed === true
-            readonly property bool allInstalled: sys.changed === false && home.changed === false
-            readonly property var unpushed: page.pending.unpushed || []
-            // Fichiers modifiés (pas committés) pas encore installés, avec
-            // « nouveau » ou « supprimé » selon git, et leur date. flake.lock :
-            // ses entrées sont dans la section du flake.
-            readonly property var toInstall: (sys.dirty || []).concat(home.dirty || [], (page.apply.flake || {}).dirty || [])
-                .map(f => f.slice(3))
-            readonly property var files: (page.pending.uncommitted || []).filter(f => {
-                const path = f.slice(3);
-                return path === "flake.lock" || toInstall.includes(path);
-            }).map(f => {
-                const st = f.slice(0, 2), path = f.slice(3);
-                const t = (page.pending.uncommittedTimes || {})[path];
-                const kind = st === "??" || st.includes("A") ? "nouveau" : st.includes("D") ? "supprimé" : "";
-                return { text: path, kind: kind, time: t || 0 };
-            })
-            readonly property var lockInputs: {
-                const seen = {}, out = [];
-                for (const i of (sys.inputs || []).concat(home.inputs || []))
-                    if (!seen[i.name]) { seen[i.name] = true; out.push(i); }
-                return out;
-            }
-            readonly property var packages: (sys.changed === true ? (sys.packages || []).map(p => Object.assign({ scope: "système" }, p)) : [])
-                .concat(home.changed === true ? (home.packages || []).map(p => Object.assign({ scope: "utilisateur" }, p)) : [])
-            readonly property var online: page.upstream.inputs || []
-            // Une ligne par entrée : disponible en ligne (et peut-être déjà
-            // adoptée dans une version plus ancienne), ou seulement adoptée.
-            readonly property var entries: {
-                const out = online.map(i => ({ input: i, online: true, adopted: lockInputs.some(l => l.name === i.name) }));
-                for (const l of lockInputs)
-                    if (!online.some(i => i.name === l.name)) out.push({ input: l, online: false, adopted: true });
-                // De A à Z seulement : l'étiquette dit l'état.
-                return out.sort((a, b) => a.input.name.localeCompare(b.input.name));
-            }
-            // À installer aussi quand seul flake.lock est à enregistrer.
-            readonly property bool needsApply: anyChanged || lockInputs.length > 0
-            readonly property bool hasErrors: sys.changed === null || home.changed === null
-
-            title: "Configuration Nix"
-            // État de la préparation (construction sans activation).
-            tag: backend.prebuildActive ? "en préparation"
-                : page.prep === "ready" ? "préparée"
-                : page.resumable ? "préparation incomplète" : ""
-            subtitle: page.lastInstalled() ? "installée " + window.when(page.lastInstalled()) : ""
-            badge: needsApply || online.length > 0 ? "●" : allInstalled ? "✓" : "?"
-            badgeColor: needsApply || online.length > 0 ? Kirigami.Theme.neutralTextColor
-                      : allInstalled ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.negativeTextColor
-            bodyVisible: hasErrors || files.length + unpushed.length + lockInputs.length > 0 || needsApply
-                || online.length > 0 || !page.upstream.checked || backend.prebuildActive
-
-            // Évaluation en échec : la dernière erreur de Nix, une seule fois
-            // si système et Home Manager donnent la même.
-            ColumnLayout {
-                readonly property var errors: (page.pending.errors || []).map(e => e.trim().replace(/^error: /, ""))
-                                                .filter((e, i, a) => e.length > 0 && a.indexOf(e) === i)
-                visible: confCard.hasErrors && errors.length > 0
-                Layout.bottomMargin: Kirigami.Units.largeSpacing
-                Layout.fillWidth: true
-                spacing: 0
+                title: "Entrées du flake"
+                subtitle: page.upstream.time ? "vérifiées " + window.when(page.upstream.time) : ""
+                // À adopter (neutre) ; tout adopté, en vert comme l'étiquette
+                // « adoptée » des lignes.
+                badge: online.length > 0 ? online.length + " à adopter"
+                     : adopted.length > 0 ? adopted.length + (adopted.length > 1 ? " adoptées" : " adoptée")
+                     : ""
+                badgeColor: online.length > 0 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
+                bodyVisible: confCard.entries.length > 0 || !page.upstream.checked
                 Label {
-                    text: "Évaluation impossible"
-                    font.bold: true
-                    color: Kirigami.Theme.negativeTextColor
+                    visible: !page.upstream.checked && confCard.entries.length === 0
+                    text: "Pas encore recherchées (ou réseau indisponible)"
+                    opacity: 0.7
                 }
                 Repeater {
-                    model: parent.errors
-                    Label {
+                    model: confCard.entries
+                    InputRow {
                         required property var modelData
-                        Layout.fillWidth: true
-                        text: modelData
-                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                        opacity: 0.8
+                        input: modelData.input
+                        label: page.revLabel(modelData.input)
+                        url: page.compareUrl(modelData.input)
+                        updatable: modelData.online
+                        adopted: modelData.adopted
+                        status: modelData.online ? "disponible" : "adoptée"
                     }
                 }
+                actions: [
+                    // Toujours « Tout adopter » (grisé seul s'il n'y a rien
+                    // en ligne) ; menu fixe par étape, chaque entrée grisée
+                    // avec sa raison.
+                    SplitButton {
+                        visible: !window.running && flakeCard.online.length + flakeCard.adopted.length > 0
+                        mainEnabled: flakeCard.online.length > 0 && window.idle(["prebuild"])
+                        iconName: "media-playback-start-symbolic"
+                        text: "Tout adopter"
+                        onClicked: backend.startUpdate(["--flake"])
+                        MenuDivider { title: "Préparation" }
+                        MenuEntry {
+                            text: "Tout adopter et préparer"
+                            enabled: flakeCard.online.length > 0 && window.idle(["prebuild"])
+                            reason: flakeCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
+                            onTriggered: backend.startPrebuild(["--flake", "--nix"])
+                        }
+                        MenuDivider { title: "Installation" }
+                        MenuEntry {
+                            text: "Tout adopter et installer"
+                            enabled: flakeCard.online.length > 0 && window.idle(["prebuild"])
+                            reason: flakeCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
+                            onTriggered: backend.startUpdate(["--flake", "--system", "--home"])
+                        }
+                        // Installe ce qui est déjà adopté (avec la
+                        // configuration Nix).
+                        MenuEntry {
+                            text: "Installer les entrées adoptées"
+                            enabled: flakeCard.adopted.length > 0
+                            reason: "aucune adoption"
+                            onTriggered: backend.startUpdate(["--system", "--home"])
+                        }
+                        MenuDivider { title: "Annulation" }
+                        MenuEntry {
+                            text: "Annuler les adoptions"
+                            enabled: flakeCard.adopted.length > 0 && window.idle(["prebuild"])
+                            reason: flakeCard.adopted.length === 0 ? "aucune adoption" : "préparation en cours"
+                            onTriggered: flakeCard.askUnadopt()
+                        }
+                    },
+                    // Relance seulement la recherche des nouvelles versions.
+                    IconAction {
+                        iconName: "view-refresh-symbolic"
+                        enabled: window.idle(["run", "check:flake"])
+                        onClicked: backend.refreshPart("flake")
+                    }
+                ]
             }
 
-            // À installer : fichiers, commits, entrées adoptées.
-            Heading {
-                visible: confCard.files.length > 0
-                Layout.topMargin: 0
-                text: confCard.files.length > 1 ? "Fichiers modifiés" : "Fichier modifié"
-            }
-            Repeater {
-                model: confCard.files
-                ClickableRow {
-                    required property var modelData
-                    clickable: false
-                    Label { text: modelData.text }
-                    Label {
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        opacity: 0.7
-                        text: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
-                    }
+            // ── NixOS et Home Manager : le dépôt face à ce qui est installé,
+            // la préparation (les entrées du flake ont leur section). ──
+            Card {
+                id: confCard
+                flat: true
+                readonly property var sys: page.apply.system || {}
+                readonly property var home: page.apply.home || {}
+                readonly property bool anyChanged: sys.changed === true || home.changed === true
+                readonly property bool allInstalled: sys.changed === false && home.changed === false
+                readonly property var unpushed: page.pending.unpushed || []
+                // Fichiers non committés suivis par git (ceux que Nix voit), avec
+                // « nouveau » ou « supprimé » selon git, leur date et s'ils sont
+                // déjà installés. flake.lock : à installer tant que des entrées
+                // adoptées attendent (détail dans la section du flake).
+                readonly property var toInstall: (sys.dirty || []).concat(home.dirty || [], (page.apply.flake || {}).dirty || [])
+                    .map(f => f.slice(3))
+                // flake.lock avec des entrées adoptées : déjà détaillé dans la
+                // section des entrées du flake, pas répété ici (gardé s'il
+                // change sans qu'aucune entrée change).
+                readonly property var files: (page.pending.uncommitted || []).filter(f => !f.startsWith("??"))
+                    .filter(f => !(f.slice(3) === "flake.lock" && lockInputs.length > 0)).map(f => {
+                    const st = f.slice(0, 2), path = f.slice(3);
+                    const t = (page.pending.uncommittedTimes || {})[path];
+                    const kind = st.includes("A") ? "nouveau" : st.includes("D") ? "supprimé" : "";
+                    const pending = path === "flake.lock" ? lockInputs.length > 0 : toInstall.includes(path);
+                    return { text: path, kind: kind, time: t || 0, pending: pending };
+                }).sort((a, b) => (b.pending - a.pending) || a.text.localeCompare(b.text))
+                readonly property int filesToInstall: files.filter(f => f.pending).length
+                // Fichiers non suivis par git : invisibles pour Nix tant qu'ils ne
+                // sont pas ajoutés (git add), donc jamais installés.
+                readonly property var untracked: (page.pending.untracked || []).map(path => ({
+                    text: path, time: (page.pending.uncommittedTimes || {})[path] || 0 }))
+                readonly property var lockInputs: {
+                    const seen = {}, out = [];
+                    for (const i of (sys.inputs || []).concat(home.inputs || []))
+                        if (!seen[i.name]) { seen[i.name] = true; out.push(i); }
+                    return out;
                 }
-            }
-            Heading {
-                visible: confCard.unpushed.length > 0
-                Layout.topMargin: confCard.files.length > 0 ? Kirigami.Units.largeSpacing : 0
-                text: confCard.unpushed.length > 1 ? "Commits non publiés" : "Commit non publié"
-            }
-            Repeater {
-                model: confCard.unpushed
-                ListLine {
-                    required property var modelData
-                    text: page.commitText(modelData.subject)
-                    mono: false
+                readonly property var packages: (sys.changed === true ? (sys.packages || []).map(p => Object.assign({ scope: "système" }, p)) : [])
+                    .concat(home.changed === true ? (home.packages || []).map(p => Object.assign({ scope: "utilisateur" }, p)) : [])
+                readonly property var online: page.upstream.inputs || []
+                // Une ligne par entrée : disponible en ligne (et peut-être déjà
+                // adoptée dans une version plus ancienne), ou seulement adoptée.
+                readonly property var entries: {
+                    const out = online.map(i => ({ input: i, online: true, adopted: lockInputs.some(l => l.name === i.name) }));
+                    for (const l of lockInputs)
+                        if (!online.some(i => i.name === l.name)) out.push({ input: l, online: false, adopted: true });
+                    // De A à Z seulement : l'étiquette dit l'état.
+                    return out.sort((a, b) => a.input.name.localeCompare(b.input.name));
                 }
-            }
-            // Entrées du flake : adoptées (dans flake.lock, pas encore
-            // installées) et disponibles en ligne, dans une même liste avec
-            // leur état ; l'action principale de chaque fiche suit l'état.
-            // Action d'ensemble : tout adopter s'il reste des versions en
-            // ligne, sinon annuler les adoptions.
-            RowLayout {
-                visible: confCard.entries.length > 0 || !page.upstream.checked
-                Layout.fillWidth: true
-                Layout.topMargin: confCard.files.length + confCard.unpushed.length > 0 ? Kirigami.Units.largeSpacing : 0
-                Layout.bottomMargin: Kirigami.Units.smallSpacing
-                Label {
-                    text: !page.upstream.checked && confCard.entries.length === 0
-                        ? "Entrées du flake : en ligne, pas encore recherché (ou réseau indisponible)"
-                        : "Entrées du flake"
-                    font.weight: 650
-                }
-                Label {
+                // À installer aussi quand seul flake.lock est à enregistrer.
+                readonly property bool needsApply: anyChanged || lockInputs.length > 0
+                readonly property bool hasErrors: sys.changed === null || home.changed === null
+
+                title: "Configuration Nix"
+                // État de la préparation (construction sans activation).
+                tag: backend.prebuildActive ? "en préparation"
+                    : page.prep === "ready" ? "préparée"
+                    : page.resumable ? "préparation incomplète" : ""
+                subtitle: page.lastInstalled() ? "installée " + window.when(page.lastInstalled()) : ""
+                // Pas de nombre ici : ce qui change n'est connu qu'après la
+                // préparation (paquets).
+                badge: needsApply ? "à installer" : allInstalled ? "" : "?"
+                badgeColor: needsApply ? Kirigami.Theme.neutralTextColor
+                          : allInstalled ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.negativeTextColor
+                bodyVisible: hasErrors || files.length + untracked.length + unpushed.length > 0 || needsApply
+                    || backend.prebuildActive
+
+                // Évaluation en échec : la dernière erreur de Nix, une seule fois
+                // si système et Home Manager donnent la même.
+                ColumnLayout {
+                    readonly property var errors: (page.pending.errors || []).map(e => e.trim().replace(/^error: /, ""))
+                                                    .filter((e, i, a) => e.length > 0 && a.indexOf(e) === i)
+                    visible: confCard.hasErrors && errors.length > 0
+                    Layout.bottomMargin: Kirigami.Units.largeSpacing
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    elide: Text.ElideRight
-                    opacity: 0.7
-                    text: page.upstream.time ? "vérifiées " + window.when(page.upstream.time) : ""
-                }
-                FlatButton {
-                    visible: !window.running && confCard.online.length > 0
-                    enabled: !backend.prebuildActive
-                    icon.name: "media-playback-start-symbolic"
-                    text: confCard.online.length > 1 ? "Tout adopter" : "Adopter"
-                    onClicked: backend.startUpdate(["--flake"])
-                }
-                FlatButton {
-                    visible: !window.running && confCard.online.length === 0 && confCard.lockInputs.length > 0
-                    enabled: !backend.prebuildActive
-                    icon.name: "edit-undo-symbolic"
-                    text: confCard.lockInputs.length > 1 ? "Annuler les adoptions" : "Annuler l'adoption"
-                    onClicked: window.ask("Annulation de l'adoption",
-                        "flake.lock revient à sa version committée ; " + (confCard.lockInputs.length > 1 ? "ces entrées redeviennent" : "cette entrée redevient")
-                        + " des versions en ligne, à adopter plus tard.",
-                        () => backend.unadopt(), confCard.lockInputs.length > 1 ? "Annuler les adoptions" : "Annuler l'adoption")
-                }
-                // Relance seulement la recherche des mises à jour des entrées
-                // du flake (la flèche de la carte vérifie aussi la config).
-                IconAction {
-                    iconName: "view-refresh-symbolic"
-                    enabled: !window.running && !page.checking("flake")
-                    onClicked: backend.refreshPart("flake")
-                }
-            }
-            Repeater {
-                model: confCard.entries
-                InputRow {
-                    required property var modelData
-                    input: modelData.input
-                    label: page.revLabel(modelData.input)
-                    url: page.compareUrl(modelData.input)
-                    updatable: modelData.online
-                    adopted: modelData.adopted
-                    status: modelData.online ? "disponible" : "adoptée"
-                }
-            }
-
-            // Paquets qui changent, quand la préparation les a calculés :
-            // une ligne, la liste au clic. (Construction, activation et
-            // publication de flake.lock se déduisent du bouton Installer.)
-            Heading {
-                visible: confCard.packages.length > 0
-                Layout.topMargin: confCard.files.length + confCard.unpushed.length + confCard.entries.length > 0 ? Kirigami.Units.largeSpacing : 0
-                text: "Paquets"
-            }
-            ClickableRow {
-                visible: confCard.packages.length > 0
-                onClicked: packagesDialog.open()
-                Label {
-                    text: confCard.packages.length + (confCard.packages.length > 1 ? " paquets changent" : " paquet change")
-                }
-            }
-
-
-            Dialog {
-                id: packagesDialog
-                parent: Overlay.overlay
-                anchors.centerIn: parent
-                modal: true
-                title: "Paquets prêts à installer"
-                width: window.largeDialogWidth
-                height: window.largeDialogHeight
-                footer: RowLayout {
-                    Item { Layout.fillWidth: true }
-                    FlatButton {
-                        text: "Fermer"
-                        Layout.rightMargin: Kirigami.Units.largeSpacing * 2
-                        Layout.bottomMargin: Kirigami.Units.largeSpacing * 2
-                        onClicked: packagesDialog.close()
+                    spacing: 0
+                    Label {
+                        text: "Évaluation impossible"
+                        font.bold: true
+                        color: Kirigami.Theme.negativeTextColor
+                    }
+                    Repeater {
+                        model: parent.errors
+                        Label {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            text: modelData
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            opacity: 0.8
+                        }
                     }
                 }
-                ListView {
-                    anchors.fill: parent
-                    clip: true
-                    model: confCard.packages
-                    ScrollBar.vertical: FlatScrollBar {}
-                    delegate: RowLayout {
+
+                // Fichiers non committés à installer : listés (ils expliquent
+                // « à installer »). Ceux déjà installés : une ligne, la liste
+                // au clic, comme les paquets (rien à en faire ici).
+                Heading {
+                    visible: confCard.filesToInstall > 0
+                    Layout.topMargin: page.firstGap
+                    text: confCard.filesToInstall > 1 ? "Fichiers à installer" : "Fichier à installer"
+                }
+                Repeater {
+                    model: confCard.files.filter(f => f.pending)
+                    ClickableRow {
                         required property var modelData
-                        width: ListView.view.width
+                        clickable: false
+                        Label { text: modelData.text }
+                        Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            opacity: 0.7
+                            text: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
+                        }
+                    }
+                }
+                OpenListRow {
+                    readonly property int n: confCard.files.length - confCard.filesToInstall
+                    visible: n > 0
+                    text: n + (n > 1 ? " fichiers non committés, déjà installés" : " fichier non committé, déjà installé")
+                    onClicked: installedFilesDialog.open()
+                }
+                ListDialog {
+                    id: installedFilesDialog
+                    heading: "Fichiers non committés, déjà installés"
+                    model: confCard.files.filter(f => !f.pending)
+                    delegate: ClickableRow {
+                        required property var modelData
+                        width: installedFilesDialog.rowWidth
+                        clickable: false
+                        Label { text: modelData.text }
+                        Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            opacity: 0.7
+                            text: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
+                        }
+                    }
+                }
+                // Non suivis par git : ignorés par Nix, à ajouter pour qu'ils
+                // comptent.
+                RowLayout {
+                    visible: confCard.untracked.length > 0
+                    Layout.fillWidth: true
+                    Layout.topMargin: confCard.files.length > 0 ? Kirigami.Units.largeSpacing : page.firstGap
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Label {
+                            text: confCard.untracked.length > 1 ? "Fichiers non suivis par git" : "Fichier non suivi par git"
+                            font.weight: 600
+                            opacity: 0.7
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            opacity: 0.7
+                            text: "Ignoré" + (confCard.untracked.length > 1 ? "s" : "") + " par Nix tant qu'"
+                                + (confCard.untracked.length > 1 ? "ils ne sont pas ajoutés" : "il n'est pas ajouté") + " à git."
+                        }
+                    }
+                    FlatButton {
+                        icon.name: "list-add-symbolic"
+                        text: confCard.untracked.length > 1 ? "Tout ajouter à git" : "Ajouter à git"
+                        enabled: window.idle(["run"])
+                        onClicked: backend.gitAdd([])
+                    }
+                }
+                Repeater {
+                    model: confCard.untracked
+                    ClickableRow {
+                        required property var modelData
+                        clickable: false
+                        Label { text: modelData.text }
+                        Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            opacity: 0.7
+                            text: modelData.time ? window.when(modelData.time) : ""
+                        }
+                        IconAction {
+                            visible: confCard.untracked.length > 1
+                            iconName: "list-add-symbolic"
+                            tooltip: "Ajouter à git"
+                            enabled: window.idle(["run"])
+                            onClicked: backend.gitAdd([modelData.text])
+                        }
+                    }
+                }
+                Heading {
+                    visible: confCard.unpushed.length > 0
+                    Layout.topMargin: confCard.files.length + confCard.untracked.length > 0 ? Kirigami.Units.largeSpacing : page.firstGap
+                    text: confCard.unpushed.length > 1 ? "Commits non publiés" : "Commit non publié"
+                }
+                Repeater {
+                    model: confCard.unpushed
+                    ListLine {
+                        required property var modelData
+                        text: page.commitText(modelData.subject)
+                        mono: false
+                    }
+                }
+                // Paquets qui changent, quand la préparation les a calculés :
+                // une ligne (nombre, premiers noms), la liste au clic, comme
+                // les fichiers déjà installés. (Construction, activation et
+                // publication de flake.lock se déduisent du bouton Installer.)
+                OpenListRow {
+                    visible: confCard.packages.length > 0
+                    // Collée aux lignes d'avant comme dans une liste, sauf
+                    // après un groupe titré (non suivis, commits).
+                    Layout.topMargin: confCard.untracked.length + confCard.unpushed.length > 0 ? Kirigami.Units.largeSpacing : 0
+                    text: confCard.packages.length > 1 ? confCard.packages.length + " paquets changent" : "1 paquet change"
+                    detail: confCard.packages.slice(0, 4).map(p => p.name).join(", ") + (confCard.packages.length > 4 ? "…" : "")
+                    onClicked: packagesDialog.open()
+                }
+
+
+                ListDialog {
+                    id: packagesDialog
+                    heading: "Paquets prêts à installer"
+                    model: confCard.packages
+                    delegate: ClickableRow {
+                        required property var modelData
+                        width: packagesDialog.rowWidth
+                        clickable: false
                         Label { text: modelData.name }
                         Label {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             opacity: 0.7
-                            text: modelData.kind.startsWith("A") ? "ajouté" + (modelData.change !== "<none>" ? " (" + modelData.change + ")" : "")
-                                : modelData.kind.startsWith("R") ? "retiré"
-                                : modelData.change + (modelData.kind.startsWith("D") ? " (version plus ancienne)" : "")
+                            text: page.packageChange(modelData)
                         }
-                        Label { text: modelData.scope; opacity: 0.6 }
+                        Tag { text: modelData.scope }
                     }
                 }
+
+                actions: [
+                    // Installer : système puis utilisateur (une partie à jour est
+                    // sautée) ; la flèche pour une seule partie.
+                    SplitButton {
+                        visible: (!confCard.allInstalled || confCard.lockInputs.length > 0 || confCard.online.length > 0) && !window.running
+                        iconName: "media-playback-start-symbolic"
+                        text: "Installer"
+                        onClicked: backend.startUpdate(["--system", "--home"])
+                        // Par étape : préparer (construire sans activer),
+                        // puis installer.
+                        MenuDivider { title: "Préparation" }
+                        MenuEntry {
+                            text: page.resumable ? "Reprendre la préparation" : "Préparer sans installer"
+                            enabled: window.idle(["prebuild"]) && page.prep === "stale"
+                            reason: !window.idle(["prebuild"]) ? "en cours"
+                                  : page.prep === "ready" ? "déjà préparée" : "rien à préparer"
+                            onTriggered: backend.startPrebuild(["--nix"])
+                        }
+                        // Adopte d'abord toutes les versions en ligne, puis
+                        // prépare avec le flake.lock obtenu.
+                        MenuEntry {
+                            text: "Tout adopter et préparer"
+                            enabled: confCard.online.length > 0 && window.idle(["prebuild"])
+                            reason: confCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
+                            onTriggered: backend.startPrebuild(["--flake", "--nix"])
+                        }
+                        MenuDivider { title: "Installation" }
+                        // Adopte d'abord toutes les versions en ligne, puis
+                        // installe (même exécution : le flake passe en premier).
+                        MenuEntry {
+                            text: "Tout adopter et installer"
+                            enabled: confCard.online.length > 0 && window.idle(["prebuild"])
+                            reason: confCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
+                            onTriggered: backend.startUpdate(["--flake", "--system", "--home"])
+                        }
+                        MenuEntry {
+                            // Chaque partie pour elle-même : active dès
+                            // qu'elle a des changements.
+                            text: "Installer NixOS seulement"
+                            enabled: confCard.sys.changed !== false
+                            reason: "à jour"
+                            onTriggered: backend.startUpdate(["--system"])
+                        }
+                        MenuEntry {
+                            text: "Installer Home Manager seulement"
+                            enabled: confCard.home.changed !== false
+                            reason: "à jour"
+                            onTriggered: backend.startUpdate(["--home"])
+                        }
+                    },
+                    // Vérifie la configuration et cherche les nouvelles versions.
+                    IconAction {
+                        iconName: "view-refresh-symbolic"
+                        enabled: window.idle(["run", "check:nix"])
+                        onClicked: backend.refreshPart("nix")
+                    }
+                ]
             }
 
-            actions: [
-                // Installer : système puis utilisateur (une partie à jour est
-                // sautée) ; la flèche pour une seule partie.
-                SplitButton {
-                    visible: (!confCard.allInstalled || confCard.lockInputs.length > 0) && !window.running
-                    iconName: "media-playback-start-symbolic"
-                    text: "Installer"
-                    onClicked: backend.startUpdate(["--system", "--home"])
-                    MenuEntry {
-                        text: "Installer NixOS seulement"
-                        enabled: confCard.sys.changed !== false && confCard.home.changed !== false
-                        onTriggered: backend.startUpdate(["--system"])
-                    }
-                    MenuEntry {
-                        text: "Installer Home Manager seulement"
-                        enabled: confCard.sys.changed !== false && confCard.home.changed !== false
-                        onTriggered: backend.startUpdate(["--home"])
-                    }
-                    // Préparer seulement : construire sans activer (grisé
-                    // s'il n'y a rien à préparer).
-                    MenuEntry {
-                        text: page.resumable ? "Reprendre la préparation" : "Préparer sans installer"
-                        enabled: !backend.prebuildActive && page.prep === "stale"
-                        onTriggered: backend.startPrebuild(["--nix"])
-                    }
-                },
-                // Vérifie la configuration et cherche les nouvelles versions.
-                IconAction {
-                    iconName: "view-refresh-symbolic"
-                    enabled: !window.running && !page.checking("nix")
-                    onClicked: backend.refreshPart("nix")
-                }
-            ]
-        }
-
-        // ── Flatpaks : mises à jour disponibles, leur téléchargement
-        // (préparation), l'installation. ──
-        Card {
-            id: fpCard
-            readonly property bool busy: page.flatpakBusy
-            title: "Flatpaks"
-            readonly property bool downloading: page.fpLast.id === "flatpak_download" && backend.flatpakRun.active === true
-            // État de la préparation (téléchargement sans installation).
-            tag: downloading ? "en téléchargement" : page.fpDownloaded && page.flatpaks.length > 0 ? "téléchargées" : ""
-            subtitle: page.pending.flatpakTime ? "vérifiés " + window.when(page.pending.flatpakTime) : ""
-            bodyVisible: page.flatpaks.length > 0
-            badge: page.flatpaks.length > 0 ? "●" : "✓"
-            badgeColor: page.flatpaks.length > 0 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
-            Repeater {
-                model: page.flatpaks
-                // « GIMP  3.2.8 → 3.2.9 · 102,5 Mo (4 jours) ».
-                ClickableRow {
-                    id: fpRow
-                    required property var modelData
-                    // Fiche de l'application, avec « Installer » en bas.
-                    onClicked: {
-                        const m = fpRow.modelData;
-                        window.showInfo(m.name,
-                            [m.fromVersion && m.toVersion && m.fromVersion !== m.toVersion ? "Version : " + m.fromVersion + " → " + m.toVersion
-                                 : m.toVersion ? "Version : " + m.toVersion + " (nouvelle compilation)" : "",
-                             m.size ? "Téléchargement : " + m.size : "",
-                             "Identifiant : " + m.id + " (" + m.branch + ")"].filter(x => x).join("\n"),
-                            [{ text: "Installer cette mise à jour", icon: "media-playback-start-symbolic", main: true, enabled: !fpCard.busy && !!m.ref,
-                               run: () => backend.startFlatpakUpdate([m.ref]) }]);
-                    }
-                    Label { text: fpRow.modelData.name }
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        elide: Text.ElideRight
-                        opacity: 0.7
-                        text: {
-                            const m = fpRow.modelData, parts = [];
-                            if (m.fromVersion && m.toVersion)
-                                parts.push(m.fromVersion === m.toVersion ? m.toVersion : m.fromVersion + " → " + m.toVersion);
-                            let lag = "";
-                            if (m.fromDate && m.toDate) {
-                                const d = Math.round((m.toDate - m.fromDate) / 86400);
-                                lag = d <= 0 ? "< 1 jour" : d === 1 ? "1 jour" : d + " jours";
+            // ── Flatpaks : mises à jour disponibles, leur téléchargement
+            // (préparation), l'installation. ──
+            Card {
+                id: fpCard
+                flat: true
+                readonly property bool busy: !window.idle(["flatpak"])
+                title: "Flatpaks"
+                readonly property bool downloading: page.fpLast.id === "flatpak_download" && backend.flatpakRun.active === true
+                // État de la préparation (téléchargement sans installation).
+                tag: downloading ? "en téléchargement" : page.fpDownloaded && page.flatpaks.length > 0 ? "téléchargées" : ""
+                subtitle: page.pending.flatpakTime ? "vérifiés " + window.when(page.pending.flatpakTime) : ""
+                bodyVisible: page.flatpaks.length > 0
+                badge: page.flatpaks.length > 0 ? page.flatpaks.length + " à installer" : ""
+                badgeColor: page.flatpaks.length > 0 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
+                Repeater {
+                    model: page.flatpaks
+                    // « GIMP  3.2.8 → 3.2.9 · 102,5 Mo (4 jours) ».
+                    ClickableRow {
+                        id: fpRow
+                        required property var modelData
+                        // Fiche de l'application, avec « Installer » en bas.
+                        onClicked: {
+                            const m = fpRow.modelData;
+                            window.showInfo(m.name,
+                                [m.fromVersion && m.toVersion && m.fromVersion !== m.toVersion ? "Version : " + m.fromVersion + " → " + m.toVersion
+                                     : m.toVersion ? "Version : " + m.toVersion + " (nouvelle compilation)" : "",
+                                 m.size ? "Téléchargement : " + m.size : "",
+                                 "Identifiant : " + m.id + " (" + m.branch + ")"].filter(x => x).join("\n"),
+                                [{ text: "Installer cette mise à jour", icon: "media-playback-start-symbolic", main: true, enabled: !fpCard.busy && !!m.ref,
+                                   run: () => backend.startFlatpakUpdate([m.ref]) }]);
+                        }
+                        Label { text: fpRow.modelData.name }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            opacity: 0.7
+                            text: {
+                                const m = fpRow.modelData, parts = [];
+                                if (m.fromVersion && m.toVersion)
+                                    parts.push(m.fromVersion === m.toVersion ? m.toVersion : m.fromVersion + " → " + m.toVersion);
+                                let lag = "";
+                                if (m.fromDate && m.toDate) {
+                                    const d = Math.round((m.toDate - m.fromDate) / 86400);
+                                    lag = d <= 0 ? "< 1 jour" : d === 1 ? "1 jour" : d + " jours";
+                                }
+                                if (m.size) parts.push(m.size + (lag ? " (" + lag + ")" : ""));
+                                else if (lag) parts.push("(" + lag + ")");
+                                return parts.join(" · ");
                             }
-                            if (m.size) parts.push(m.size + (lag ? " (" + lag + ")" : ""));
-                            else if (lag) parts.push("(" + lag + ")");
-                            return parts.join(" · ");
                         }
                     }
                 }
-            }
-            actions: [
-                // Possible pendant une installation Nix : les Flatpaks ont
-                // leur propre unité.
-                SplitButton {
-                    iconName: "media-playback-start-symbolic"
-                    text: "Installer"
-                    visible: page.flatpaks.length > 0 && !fpCard.busy
-                    onClicked: backend.startFlatpakUpdate()
-                    // Télécharger sans installer (grisé si c'est déjà fait).
-                    MenuEntry {
-                        text: "Télécharger sans installer"
-                        enabled: !fpCard.downloading && !page.fpDownloaded
-                        onTriggered: backend.startPrebuild(["--flatpak"])
+                actions: [
+                    // Possible pendant une installation Nix : les Flatpaks ont
+                    // leur propre unité.
+                    SplitButton {
+                        iconName: "media-playback-start-symbolic"
+                        text: "Installer"
+                        visible: page.flatpaks.length > 0 && !fpCard.busy
+                        onClicked: backend.startFlatpakUpdate()
+                        // Télécharger sans installer (grisé si c'est déjà fait).
+                        MenuDivider { title: "Préparation" }
+                        MenuEntry {
+                            text: "Télécharger sans installer"
+                            enabled: !fpCard.downloading && !page.fpDownloaded
+                            reason: fpCard.downloading ? "en cours" : "déjà téléchargées"
+                            onTriggered: backend.startPrebuild(["--flatpak"])
+                        }
+                    },
+                    IconAction {
+                        iconName: "view-refresh-symbolic"
+                        enabled: window.idle(["flatpak", "check:flatpak"])
+                        onClicked: backend.refreshPart("flatpak")
                     }
-                },
-                IconAction {
-                    iconName: "view-refresh-symbolic"
-                    enabled: !fpCard.busy && !page.checking("flatpak")
-                    onClicked: backend.refreshPart("flatpak")
-                }
-            ]
+                ]
+            }
         }
     }
 }
