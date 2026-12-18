@@ -24,6 +24,8 @@
 #include <QDir>
 #include <QFileSystemWatcher>
 #include <QFileInfo>
+#include <QFont>
+#include <QFontMetrics>
 #include <QDateTime>
 #include <QPointer>
 #include <QUrl>
@@ -183,6 +185,9 @@ int main(int argc, char **argv) {
     tray.setIcon(makeIcon(app.palette().highlight().color(), busy, backend.progress(), waiting));
     // Mode développement : reconnaître son icône parmi les deux.
     QString tip = (qmlDir.isEmpty() ? QString() : QString(APP_TITLE " (développement)\n")) + backend.summary();
+    // Deuxième ligne : la dernière ligne du journal de l'action en cours.
+    const QString last = backend.lastLine();
+    if (busy && !last.isEmpty()) tip += "\n" + QFontMetrics(QFont()).elidedText(last, Qt::ElideRight, 400);
     if (backend.prebuildActive() && !backend.runActive()) {
       const QVariantMap st = backend.prebuild();
       const QVariantMap b = st.value("builds").toMap(), d = st.value("downloads").toMap();
@@ -208,6 +213,7 @@ int main(int argc, char **argv) {
   QObject::connect(&backend, &Backend::summaryChanged, refreshTray);
   QObject::connect(&backend, &Backend::prebuildChanged, refreshTray);
   QObject::connect(&backend, &Backend::runChanged, refreshTray);
+  QObject::connect(&backend, &Backend::logChanged, refreshTray);
   refreshTray();
   QObject::connect(window.data(), &QWindow::visibleChanged, refreshTray);
 

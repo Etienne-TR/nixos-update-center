@@ -249,6 +249,21 @@ bool Backend::updateReady() const {
           !m_pending.value("flatpaks").toList().isEmpty());
 }
 
+QString Backend::lastLine() const {
+  QString text;
+  if (runActive()) text = m_log;
+  else if (prebuildActive()) {
+    const QVariantList building = m_prebuild.value("building").toList();
+    if (!building.isEmpty()) text = building.first().toMap().value("lastLine").toString();
+  }
+  const QStringList lines = text.split('\n');
+  for (int i = lines.size() - 1; i >= 0; --i) {
+    const QString l = lines.at(i).split('\r').last().trimmed();
+    if (!l.isEmpty()) return l;
+  }
+  return {};
+}
+
 void Backend::updateSummary() {
   QString summary;
   double progress = -1;
@@ -260,16 +275,18 @@ void Backend::updateSummary() {
       if (s == "success" || s == "failed") ++done;
     }
     const QString step = m_run.value("step").toString();
-    summary = "Mise à jour en cours" + (step.isEmpty() ? QString() : " : " + step);
+    summary = !m_activeLabel.isEmpty() ? m_activeLabel
+              : "Installation" + (step.isEmpty() ? QString() : " · " + step);
     if (!parts.isEmpty()) {
       const double f = nixFraction(m_build);
       progress = (done + (f >= 0 ? f : 0)) / parts.size();
     }
   } else if (prebuildActive()) {
     progress = m_prebuild.value("fraction").toDouble();
-    summary = m_prebuild.value("phase").toString() == "eval"
-                  ? "Préparation : évaluation de la configuration"
-                  : progress >= 0 ? QString("Préparation : %1 %").arg(int(progress * 100))
+    summary = !m_activeLabel.isEmpty() ? m_activeLabel
+              : m_prebuild.value("phase").toString() == "eval"
+                  ? "Préparation · évaluation de la configuration"
+                  : progress >= 0 ? QString("Préparation · %1 %").arg(int(progress * 100))
                                   : "Préparation en cours";
   } else if (updateReady()) {
     summary = "Mise à jour prête à installer";

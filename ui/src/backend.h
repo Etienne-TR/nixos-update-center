@@ -50,6 +50,9 @@ class Backend : public QObject {
   // à la fenêtre et au tray.
   Q_PROPERTY(QString summary READ summary NOTIFY summaryChanged)
   Q_PROPERTY(double progress READ progress NOTIFY summaryChanged)
+  // Texte de l'action en cours, construit par la fenêtre (le même que son
+  // bandeau) ; le tray le reprend.
+  Q_PROPERTY(QString activeLabel READ activeLabel WRITE setActiveLabel NOTIFY summaryChanged)
   Q_PROPERTY(QString title READ title CONSTANT)
   // Réglages effectifs de la routine (config.json, puis settings.json).
   Q_PROPERTY(QVariantMap routine READ routine NOTIFY routineChanged)
@@ -88,6 +91,14 @@ class Backend : public QObject {
   QString news() const { return m_news; }
   QString summary() const { return m_summary; }
   double progress() const { return m_progress; }
+  QString activeLabel() const { return m_activeLabel; }
+  void setActiveLabel(const QString &l) {
+    if (l == m_activeLabel) return;
+    m_activeLabel = l;
+    updateSummary();
+  }
+  // Dernière ligne non vide du journal de l'action en cours ("" si inconnue).
+  QString lastLine() const;
   QString title() const;
   bool runActive() const { return m_run.value("active").toBool(); }
   bool updateReady() const;
@@ -183,7 +194,7 @@ class Backend : public QObject {
   QVariantList m_history;
   QString m_prebuildLog;
   bool m_prebuildLogBusy = false;
-  QString m_log, m_logPath, m_news, m_summary;
+  QString m_log, m_logPath, m_news, m_summary, m_activeLabel;
   qint64 m_logPos = 0;
   double m_progress = -1;
   QStringList m_pendingParts;

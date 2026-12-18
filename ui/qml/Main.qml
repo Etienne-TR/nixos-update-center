@@ -334,6 +334,13 @@ ApplicationWindow {
         // Terminal de l'action, relu chaque seconde quand le bandeau est
         // déplié.
         property string log: ""
+        // Dernière ligne non vide du terminal, affichée à droite du titre.
+        readonly property string lastLine: {
+            const lines = log.split("\n");
+            for (let i = lines.length - 1; i >= 0; i--)
+                if (lines[i].trim().length) return lines[i].trim();
+            return "";
+        }
         function readLog() {
             if (kind === "check") log = backend.checkLog;
             else if (kind === "prebuild") { backend.refreshPrebuildLog(); log = backend.prebuildLog; }
@@ -344,10 +351,10 @@ ApplicationWindow {
             }
         }
         Timer {
-            interval: 1000
+            interval: strip.expanded ? 1000 : 2000
             repeat: true
             triggeredOnStart: true
-            running: strip.expanded && window.visible
+            running: window.visible
             onTriggered: strip.readLog()
         }
         contentItem: ColumnLayout {
@@ -363,11 +370,23 @@ ApplicationWindow {
                 }
                 // Le texte : clic pour déplier ou replier.
                 Label {
-                    Layout.fillWidth: true
+                    Layout.fillWidth: strip.expanded || strip.lastLine === ""
+                    Layout.maximumWidth: strip.expanded ? -1 : parent.width * 0.6
                     elide: Text.ElideRight
                     text: strip.text
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: window.expandedStrip = strip.expanded ? "" : strip.taskId }
+                }
+                // Dernière ligne du terminal, comme l'infobulle de l'icône
+                // de la zone de notification.
+                Label {
+                    visible: !strip.expanded && strip.lastLine !== ""
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    opacity: 0.65
+                    text: strip.lastLine
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: window.expandedStrip = strip.taskId }
                 }
                 ProgressBar {
                     visible: strip.showProgress
@@ -451,22 +470,22 @@ ApplicationWindow {
     function actionTitle(id, label) {
         const one = /\((.*)\)$/.exec(label || "");
         switch (id) {
-        case "prebuild": return "Préparation de la configuration Nix";
-        case "flatpak_download": return "Téléchargement des mises à jour des Flatpaks";
-        case "system": return "Mise à jour de NixOS";
-        case "home": return "Mise à jour de Home Manager";
-        case "flake": return one ? "Adoption de " + one[1].split(" ").join(", ") + " dans le flake" : "Adoption de toutes les entrées du flake";
-        case "flatpak": return one ? "Mise à jour de " + one[1].split(", ").map(window.flatpakName).join(", ") : "Mise à jour des Flatpaks";
+        case "prebuild": return "Préparation · configuration Nix";
+        case "flatpak_download": return "Téléchargement · Flatpaks";
+        case "system": return "Installation · NixOS";
+        case "home": return "Installation · Home Manager";
+        case "flake": return one ? "Adoption · " + one[1].split(" ").join(", ") : "Adoption · toutes les entrées du flake";
+        case "flatpak": return "Installation · " + (one ? one[1].split(", ").map(window.flatpakName).join(", ") : "Flatpaks");
         case "rollback_system": case "rollback_home": {
             // Numéro de la génération, à la fin du libellé du moteur.
             const n = /(\d+)$/.exec(label || "");
-            return "Retour à " + (n ? "la génération " + n[1] + " de " : "une génération précédente de ")
-                + (id === "rollback_system" ? "NixOS" : "Home Manager");
+            return "Retour arrière · " + (id === "rollback_system" ? "NixOS" : "Home Manager")
+                + (n ? " (génération " + n[1] + ")" : "");
         }
-        case "check:config": case "check:system": case "check:home": return "Vérification · Configuration Nix";
-        case "check:flake": return "Recherche des mises à jour disponibles · Entrées du flake";
-        case "check:nix": return "Recherche des mises à jour disponibles · Configuration Nix";
-        case "check:flatpak": return "Recherche des mises à jour disponibles · Flatpaks";
+        case "check:config": case "check:system": case "check:home": return "Recherche · configuration Nix";
+        case "check:flake": return "Recherche · entrées du flake";
+        case "check:nix": return "Recherche · configuration Nix";
+        case "check:flatpak": return "Recherche · Flatpaks";
         default: return "";
         }
     }
@@ -484,19 +503,6 @@ ApplicationWindow {
         if (/^(Switch|Activation)/.test(step)) return "Activation";
         // Début de partie (titre du moteur) : avant l'évaluation.
         return "Évaluation";
-    }
-    // Étape en cours sur le total d'une mise à jour : une partie NixOS ou
-    // Home Manager compte trois étapes (évaluation, construction,
-    // activation), les autres une. « 4 sur 6 » ; "" s'il n'y en a qu'une.
-    // Une partie déjà à jour saute ses dernières étapes.
-    function stepCount(ids, current, step) {
-        const n = id => (id === "system" || id === "home") ? 3 : 1;
-        const total = ids.reduce((a, id) => a + n(id), 0);
-        if (total <= 1) return "";
-        let done = 0;
-        for (const id of ids) { if (id === current) break; done += n(id); }
-        const phase = n(current) === 3 ? ["Évaluation", "Construction", "Activation"].indexOf(runPhase(step)) : 0;
-        return (done + Math.max(0, phase) + 1) + " sur " + total;
     }
     // Bandeaux : un par action en cours. Une mise à jour qui enchaîne
     // plusieurs parties (système puis utilisateur…) n'a qu'un bandeau, sur
@@ -519,18 +525,34 @@ ApplicationWindow {
                                                 part: Object.assign({}, last.part, { id: "finish", state: "running" }) });
             }
             if (cur) {
-                const ids = parts.map(t => t.part.id);
-                const origin = ids.some(i => i.startsWith("rollback")) ? "Retour arrière"
-                    : ids.some(i => i === "system" || i === "home" || i === "flatpak") ? "Installation"
-                    : ids.includes("flake") ? "Adoption" : "";
-                // L'origine toujours, sauf pour une adoption seule (son
-                // titre le dit déjà).
-                out.push(Object.assign({}, cur, { origin: origin === "Adoption" && parts.length === 1 ? "" : origin,
-                    count: finishing ? "" : window.stepCount(parts.map(t => t.part.id), cur.part.id, backend.run.step || "") }));
+                out.push(cur);
             }
         }
         for (const t of all) if (!t.part) out.push(t);
         return out;
+    }
+    // Texte d'un bandeau, le même que dans le tray : « Action · Cible ·
+    // étape n/3 » pour NixOS et Home Manager, puis l'état ou le détail.
+    function stripText(t) {
+        const active = t.state === "running";
+        const nix = t.part && (t.part.id === "system" || t.part.id === "home");
+        const paused = (t.id === "prebuild" && backend.prebuild.paused === true) || (t.id === "flatpak" && backend.flatpakPaused);
+        let s = stripLabel(t);
+        if (active && nix) {
+            const ph = runPhase(backend.run.step || "");
+            s += " · " + ph.toLowerCase() + " " + (["Évaluation", "Construction", "Activation"].indexOf(ph) + 1) + "/3";
+            if (buildLine) s += " · " + buildLine;
+        }
+        // Pas le détail d'une partie Nix : l'étape ci-dessus le dit déjà.
+        return s + (paused ? " · en pause" : t.state === "pending" ? " · en attente"
+                    : t.detail && !nix ? " · " + t.detail : "");
+    }
+    // Ce que le tray affiche : le premier bandeau d'une mise à jour ou d'une
+    // préparation, sinon rien (le tray garde alors son résumé).
+    Binding { target: backend; property: "activeLabel"; value: window.trayLabel }
+    readonly property string trayLabel: {
+        const t = stripTasks.find(t => t.id.startsWith("run:") || t.id === "prebuild");
+        return t ? stripText(t) : "";
     }
     function stripLabel(t) {
         const id = t.part ? t.part.id : t.id === "flatpak" ? ((backend.flatpakRun.parts || [])[0] || {}).id || "flatpak" : t.id;
@@ -600,21 +622,7 @@ ApplicationWindow {
                 opacity: active ? 1 : 0.6
                 readonly property bool paused: (modelData.id === "prebuild" && backend.prebuild.paused === true)
                                              || (modelData.id === "flatpak" && backend.flatpakPaused)
-                // Partie système / utilisateur en cours : l'étape devient le
-                // libellé (« Construction (Home Manager) », puis
-                // « Activation (Home Manager) »), sans la répéter après.
-                readonly property string phase: active && modelData.part && (modelData.part.id === "system" || modelData.part.id === "home")
-                    ? window.runPhase(backend.run.step || "") : ""
-                text: (modelData.origin ? modelData.origin + " · " : "")
-                    + (phase ? phase + (modelData.part.id === "system" ? " de NixOS" : " de Home Manager")
-                    : window.stripLabel(modelData))
-                    + (modelData.count ? " · " + modelData.count : "")
-                      + (paused ? " · En pause"
-                         : modelData.state === "pending" ? " · En attente"
-                         // Pas l'étape d'une partie Nix : elle redirait son titre
-                         // (« Mise à jour de Home Manager »).
-                         : modelData.detail && !(modelData.part && (modelData.part.id === "system" || modelData.part.id === "home")) ? " · " + modelData.detail : "")
-                      + (phase && window.buildLine ? " · " + window.buildLine : "")
+                text: window.stripText(modelData)
                 busy: active && !paused
                 stoppable: active
                 showProgress: active
