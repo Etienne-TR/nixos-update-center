@@ -36,9 +36,10 @@ Home Manager autonome et Flatpak (installation user).
   est lue) et appliqués sans rebuild ; l'horaire passe par une surcharge
   utilisateur du timer. Les valeurs par défaut viennent du module NixOS.
 
-- **Build des entrées** : pour les entrées GitHub, l'état des GitHub Actions
+- **Workflows des entrées** : pour les entrées GitHub, l'état des GitHub Actions
   du commit visé est interrogé (cache dans `input-cache.json`) ; une entrée
-  dont le dernier build a échoué porte l'étiquette « build échoué ».
+  dont un workflow a échoué porte l'étiquette « workflow échoué », une entrée dont un workflow tourne
+  encore « workflow en cours ».
 
 Le nom est défini à un seul endroit, `meta.nix`.
 

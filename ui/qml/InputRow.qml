@@ -27,9 +27,11 @@ ClickableRow {
         if (i.from && i.from.rev) lines.push("Révision : " + short(i.from.rev) + " → " + short(i.to.rev));
         else if (i.to && i.to.rev) lines.push("Révision : " + short(i.to.rev));
         if (i.to && i.to.owner) lines.push("Dépôt : " + i.to.owner + "/" + i.to.repo);
-        if (i.build === "failure") lines.push("Build GitHub Actions : échoué");
-        else if (i.build === "running") lines.push("Build GitHub Actions : en cours");
-        else if (i.build === "success") lines.push("Build GitHub Actions : réussi");
+        if (i.build === "failure") lines.push("GitHub Actions : échoué");
+        else if (i.build === "running") lines.push("GitHub Actions : en cours");
+        else if (i.build === "success") lines.push("GitHub Actions : réussi");
+        if (i.binary === "cached") lines.push("Binaire : prêt (cache ou magasin local)");
+        else if (i.binary === "missing") lines.push("Binaire : pas encore dans un cache, sera compilé localement");
         const actions = [];
         // Voir d'abord, adopter ensuite (action principale près de Fermer).
         if (row.url.length > 0) actions.push({ text: "Voir les changements ↗", run: () => Qt.openUrlExternally(row.url) });
@@ -57,12 +59,36 @@ ClickableRow {
     // chaque workflow sur le commit).
     Tag {
         visible: row.input.build === "failure"
-        text: "build échoué"
+        text: "workflow échoué"
         tinted: true
         tint: Kirigami.Theme.negativeTextColor
         HoverHandler { id: failedHover }
         ToolTip.visible: failedHover.hovered
-        ToolTip.text: "Les GitHub Actions de cette version ont échoué"
+        ToolTip.text: "Un workflow GitHub Actions de cette version a échoué"
+    }
+    // Un workflow GitHub Actions de ce commit n'a pas fini de s'exécuter.
+    Tag {
+        visible: row.input.build === "running"
+        text: "workflow en cours"
+        tinted: true
+        tint: Kirigami.Theme.neutralTextColor
+        HoverHandler { id: runningHover }
+        ToolTip.visible: runningHover.hovered
+        ToolTip.text: "Un workflow GitHub Actions de cette version est en cours d'exécution"
+    }
+    // Pour une version en ligne : le binaire est-il déjà téléchargeable d'un
+    // cache (« build prêt »), ou sera-t-il compilé ici (« build en cours »,
+    // le workflow du dépôt n'a pas fini de l'envoyer) ?
+    Tag {
+        visible: row.updatable && (row.input.binary === "cached" || row.input.binary === "missing")
+        text: row.input.binary === "cached" ? "build prêt" : "build en cours"
+        tinted: row.input.binary === "cached"
+        tint: Kirigami.Theme.positiveTextColor
+        HoverHandler { id: binaryHover }
+        ToolTip.visible: binaryHover.hovered
+        ToolTip.text: row.input.binary === "cached"
+            ? "Le binaire est téléchargeable depuis un cache : pas de compilation"
+            : "Le binaire n'est dans aucun cache : adopter maintenant le compilerait localement"
     }
     Label {
         Layout.fillWidth: true
