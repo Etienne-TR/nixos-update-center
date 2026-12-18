@@ -21,6 +21,16 @@ Item {
     // Action principale seule grisée (rien à faire) : la flèche et son menu
     // restent utilisables.
     property bool mainEnabled: true
+    // Au moins une entrée du menu utilisable (les titres de groupe, sans
+    // « reason », ne comptent pas) : sinon la flèche est grisée, mais le menu
+    // reste ouvrable pour y lire les raisons.
+    readonly property bool anyEntryEnabled: {
+        for (let i = 0; i < menu.count; ++i) {
+            const it = menu.itemAt(i);
+            if (it && it.reason !== undefined && it.enabled) return true;
+        }
+        return false;
+    }
     readonly property color base: highlighted ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
     // Entrées du menu : MenuEntry.
     default property alias menuItems: menu.contentData
@@ -96,11 +106,12 @@ Item {
                 bottomLeftRadius: sb.innerRadius
                 topRightRadius: sb.radius
                 bottomRightRadius: sb.radius
-                color: sb.segmentColor(true, arrow.hovered || arrow.pressed || menu.visible)
+                color: sb.segmentColor(sb.anyEntryEnabled, arrow.hovered || arrow.pressed || menu.visible)
             }
             contentItem: Item {
                 Kirigami.Icon {
                     anchors.centerIn: parent
+                    opacity: sb.anyEntryEnabled ? 1 : 0.5
                     source: "pan-down-symbolic"
                     isMask: true
                     color: Kirigami.Theme.textColor

@@ -141,7 +141,7 @@ Item {
     // à adopter.
     readonly property int updateCount: (confCard.needsApply ? 1 : 0) + flatpaks.length + toAdopt
     // Une même forme par action : « Configuration Nix et 2 Flatpaks à
-    // installer · 2 entrées du flake à adopter ».
+    // installer, 2 entrées du flake à adopter ».
     readonly property string summary: {
         const install = [confCard.needsApply ? "configuration Nix" : "",
                          flatpaks.length > 0 ? flatpaks.length + " Flatpak" + (flatpaks.length > 1 ? "s" : "") : ""]
@@ -150,7 +150,7 @@ Item {
         if (install.length) groups.push(install.join(" et ") + " à installer");
         if (toAdopt > 0)
             groups.push(toAdopt + (toAdopt > 1 ? " entrées du flake" : " entrée du flake") + " à adopter");
-        const t = groups.join(" · ");
+        const t = groups.join(", ");
         return t ? t[0].toUpperCase() + t.slice(1) : "";
     }
 
@@ -550,7 +550,9 @@ Item {
                     // Vérifie la configuration et cherche les nouvelles versions.
                     IconAction {
                         iconName: "view-refresh-symbolic"
-                        enabled: window.idle(["run", "check:nix"])
+                        // Configuration et flake : active tant que l'une des
+                        // deux ne tourne pas (le backend lance le reste).
+                        enabled: window.idle(["run"]) && (window.idle(["check:config"]) || window.idle(["check:flake"]))
                         onClicked: backend.refreshPart("nix")
                     }
                 ]

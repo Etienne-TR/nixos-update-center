@@ -658,18 +658,12 @@ ApplicationWindow {
             bottomPadding: Kirigami.Units.smallSpacing * 1.5
             contentItem: RowLayout {
                 spacing: Kirigami.Units.smallSpacing
-                Label {
-                    text: actionBar.pp.updateCount === 0 ? "Tout est à jour"
-                        : actionBar.pp.updateCount + (actionBar.pp.updateCount > 1 ? " mises à jour" : " mise à jour")
-                    font.bold: true
-                }
+                // Ce qui attend, sur une ligne (à la ligne si la place manque).
                 Label {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.leftMargin: Kirigami.Units.smallSpacing
-                    elide: Text.ElideRight
-                    opacity: 0.6
-                    text: actionBar.pp.summary
+                    wrapMode: Text.WordWrap
+                    text: actionBar.pp.summary || "Tout est à jour"
                 }
                 // Rien d'autre que des versions en ligne : l'action
                 // principale les adopte et installe.
@@ -706,10 +700,12 @@ ApplicationWindow {
                         onTriggered: actionBar.pp.adoptAndInstallAll()
                     }
                 }
-                // Tout vérifier (chaque section a aussi le sien).
+                // Tout vérifier (chaque section a aussi le sien) : le
+                // backend ne lance que les recherches qui ne tournent pas
+                // déjà ; grisée seulement si toutes tournent.
                 IconAction {
                     iconName: "view-refresh-symbolic"
-                    enabled: window.idle(["run", "check"])
+                    enabled: window.idle(["run"]) && ["config", "flake", "flatpak"].some(k => window.idle(["check:" + k]))
                     onClicked: backend.refreshPending()
                 }
             }

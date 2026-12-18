@@ -395,7 +395,10 @@ void Backend::unadopt(const QString &name) {
   if (!name.isEmpty()) args << name;
   runEngine(args, [this](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
-    refreshPending(false);
+    // Seul flake.lock a changé : état git tout de suite (rapide), puis la
+    // recherche du flake seul (~1 s). Ni configuration Nix ni Flatpaks.
+    refreshPending(true);
+    refreshPart("flake");
   });
 }
 
@@ -446,7 +449,11 @@ void Backend::runPending(const QStringList &args) {
   const QString key = args.contains("--quick") ? QStringLiteral("quick")
                       : args.indexOf("--only") >= 0 ? args.value(args.indexOf("--only") + 1)
                                                      : QStringLiteral("all");
-  if (m_pendingParts.contains(key) || m_pendingParts.contains("all")) return;
+  // Déjà en cours : elle-même, ou la configuration pour une seule de ses
+  // parties (system, home).
+  if (m_pendingParts.contains(key) || m_pendingParts.contains("all")
+      || ((key == "system" || key == "home") && m_pendingParts.contains("config")))
+    return;
   m_pendingParts.append(key);
   emit pendingChanged();
   auto *p = new QProcess(this);
@@ -489,12 +496,18 @@ void Backend::runPending(const QStringList &args) {
 // attendre la première) et Flatpak.
 void Backend::refreshPending(bool quick) {
   if (quick) return runPending({"--quick"});
-  runPending({"--only", "config"});
-  runPending({"--only", "flake"});
-  runPending({"--only", "flatpak"});
+  refreshPart("all");
 }
 
-void Backend::refreshPart(const QString &part) { runPending({"--only", part}); }
+// Une demande groupée (« nix » : configuration et flake ; « all » : les
+// trois) décomposée en recherches de base, chacune lancée seulement si elle
+// ne tourne pas déjà : jamais deux fois la même, quel que soit le bouton.
+void Backend::refreshPart(const QString &part) {
+  const QStringList leaves = part == "all" ? QStringList{"config", "flake", "flatpak"}
+                             : part == "nix" ? QStringList{"config", "flake"}
+                                             : QStringList{part};
+  for (const QString &leaf : leaves) runPending({"--only", leaf});
+}
 
 void Backend::refreshGenerations() {
   auto *p = new QProcess(this);
