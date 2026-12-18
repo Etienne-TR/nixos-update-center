@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
 // Réglages de la routine : écrits dans ~/.config/<nom>/settings.json par
-// dessus ceux de la configuration NixOS, appliqués sans rebuild.
+// dessus ceux de la configuration NixOS, appliqués sans rebuild (bouton Enregistrer).
 ScrollView {
     ScrollBar.vertical: FlatScrollBar {}
     ScrollBar.horizontal: FlatScrollBar {}
@@ -38,23 +38,22 @@ ScrollView {
         const d = page.days.map(x => x.key).filter(k => page.chosenDays.includes(k));
         return (d.length === 7 ? "*-*-* " : d.join(",") + " ") + timeField.text + ":00";
     }
-    // Enregistrement immédiat à chaque changement (pas de bouton) ; pas
-    // pendant le chargement des réglages.
+    // Les changements restent un brouillon jusqu'à « Enregistrer ».
     property bool loading: false
+    readonly property string problem: {
+        if (!enabledBox.checked) return "";
+        if (!timeField.acceptableInput) return "Heure invalide : format 03:00.";
+        if (page.chosenDays.length === 0) return "Au moins un jour est nécessaire.";
+        return "";
+    }
+    readonly property bool draftValid: timeField.acceptableInput && page.chosenDays.length > 0
+    function effectiveCalendar() { return page.draftValid ? page.calendar() : r.calendar; }
+    readonly property bool dirty: !page.loading && page.problem.length === 0
+        && (page.effectiveCalendar() !== r.calendar || enabledBox.checked !== (r.enabled === true))
     function save() {
-        if (page.loading) return;
+        if (!page.dirty) return;
         page.errorText = "";
-        if (!timeField.acceptableInput) {
-            page.errorText = "Heure invalide : format 03:00.";
-            return;
-        }
-        if (page.chosenDays.length === 0) {
-            page.errorText = "Au moins un jour est nécessaire.";
-            return;
-        }
-        const cal = page.calendar();
-        if (cal === r.calendar && enabledBox.checked === (r.enabled === true)) return;
-        backend.saveRoutine({ enabled: enabledBox.checked, calendar: cal });
+        backend.saveRoutine({ enabled: enabledBox.checked, calendar: page.effectiveCalendar() });
     }
     function load() {
         page.loading = true;
@@ -137,7 +136,6 @@ ScrollView {
                 Label { text: "Activée" }
                 Switch {
                     id: enabledBox
-                    onToggled: page.save()
                 }
 
                 Label { text: "Jours"; enabled: enabledBox.checked }
@@ -147,7 +145,7 @@ ScrollView {
                     enabled: enabledBox.checked
                     options: page.days.map(d => ({ text: d.label, value: d.key, tooltip: d.name }))
                     values: page.chosenDays
-                    onToggled: (v) => { page.chosenDays = v; page.save(); }
+                    onToggled: (v) => { page.chosenDays = v; }
                 }
 
                 Label { text: "Heure"; enabled: enabledBox.checked }
@@ -162,7 +160,6 @@ ScrollView {
                     inputMask: "99:99"
                     validator: RegularExpressionValidator { regularExpression: /([01][0-9]|2[0-3]):[0-5][0-9]/ }
                     text: "03:00"
-                    onEditingFinished: page.save()
                     background: Rectangle {
                         radius: daysToggle.radius
                         color: Qt.alpha(Kirigami.Theme.textColor, 0.08)
@@ -172,6 +169,13 @@ ScrollView {
                 }
             }
             Label {
+                visible: text.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Kirigami.Theme.negativeTextColor
+                text: page.errorText.length > 0 ? page.errorText : page.problem
+            }
+            Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 opacity: 0.7
@@ -179,24 +183,14 @@ ScrollView {
             }
         }
 
-        Label {
-            visible: page.errorText.length > 0
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            color: Kirigami.Theme.negativeTextColor
-            text: page.errorText
-        }
-
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            // Seulement quand des réglages faits ici remplacent ceux de la
-            // configuration NixOS.
             FlatButton {
-                visible: page.r.custom === true
-                text: "Revenir à la configuration par défaut"
-                icon.name: "edit-undo-symbolic"
-                onClicked: { page.errorText = ""; backend.resetRoutine(); }
+                text: "Enregistrer"
+                icon.name: "document-save-symbolic"
+                enabled: page.dirty
+                onClicked: page.save()
             }
         }
     }
