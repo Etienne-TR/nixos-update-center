@@ -27,6 +27,9 @@ ClickableRow {
         if (i.from && i.from.rev) lines.push("Révision : " + short(i.from.rev) + " → " + short(i.to.rev));
         else if (i.to && i.to.rev) lines.push("Révision : " + short(i.to.rev));
         if (i.to && i.to.owner) lines.push("Dépôt : " + i.to.owner + "/" + i.to.repo);
+        if (i.build === "failure") lines.push("Build GitHub Actions : échoué");
+        else if (i.build === "running") lines.push("Build GitHub Actions : en cours");
+        else if (i.build === "success") lines.push("Build GitHub Actions : réussi");
         const actions = [];
         // Voir d'abord, adopter ensuite (action principale près de Fermer).
         if (row.url.length > 0) actions.push({ text: "Voir les changements ↗", run: () => Qt.openUrlExternally(row.url) });
@@ -49,6 +52,17 @@ ClickableRow {
         text: row.status
         tinted: row.status === "adoptée"
         tint: Kirigami.Theme.positiveTextColor
+    }
+    // Les GitHub Actions de cette version ont échoué (dernière exécution de
+    // chaque workflow sur le commit).
+    Tag {
+        visible: row.input.build === "failure"
+        text: "build échoué"
+        tinted: true
+        tint: Kirigami.Theme.negativeTextColor
+        HoverHandler { id: failedHover }
+        ToolTip.visible: failedHover.hovered
+        ToolTip.text: "Les GitHub Actions de cette version ont échoué"
     }
     Label {
         Layout.fillWidth: true

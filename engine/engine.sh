@@ -874,13 +874,46 @@ lock_diff_raw() { # ancien, nouveau
                  url: (.to.url // null)} } ]'
 }
 
+# État des GitHub Actions d'un commit : "failure" si la dernière exécution
+# d'un workflow a échoué, "running" si l'une est en cours, "success" sinon,
+# null sans exécution ou sans réponse. Gardé en cache une fois terminé ;
+# un échec de requête n'est pas retenté avant 15 min.
+ci_status() { # propriétaire, dépôt, commit, cache
+  local key="ci:$1/$2/$3" v tried res
+  if v=$(jq -e --arg k "$key" '.[$k]' "$4" 2>/dev/null) && [ "$v" != null ]; then
+    echo "$v"
+    return 0
+  fi
+  tried=$(jq -r --arg k "t:$key" '.[$k] // 0' "$4" 2>/dev/null || echo 0)
+  if [ $(($(now) - tried)) -lt 900 ]; then echo null; return 0; fi
+  res=$(curl -fsS --max-time 10 "https://api.github.com/repos/$1/$2/actions/runs?head_sha=$3&per_page=30" 2>/dev/null |
+    jq -c '[.workflow_runs[]?] | group_by(.workflow_id) | map(max_by(.run_number))
+      | if length == 0 then null
+        elif any(.[]; .status != "completed") then "running"
+        elif any(.[]; .conclusion | IN("failure", "timed_out", "startup_failure")) then "failure"
+        else "success" end' 2>/dev/null) || res=""
+  if [ -z "$res" ]; then
+    jq --arg k "t:$key" --argjson t "$(now)" '.[$k] = $t' "$4" | write_json "$4"
+    echo null
+    return 0
+  fi
+  # Réussi : définitif. Échec (relance possible), en cours ou sans exécution :
+  # à revoir dans 15 min.
+  if [ "$res" = '"success"' ]; then
+    jq --arg k "$key" --argjson v "$res" '.[$k] = $v' "$4" | write_json "$4"
+  else
+    jq --arg k "t:$key" --argjson t "$(now)" '.[$k] = $t' "$4" | write_json "$4"
+  fi
+  echo "$res"
+}
+
 # Entrées du flake changées, avec ce qui parle plus qu'un commit : version du
 # paquet principal de l'entrée (packages.<système>.default.version), ou à
 # défaut lib.version (version de distribution de nixpkgs), aux deux commits,
 # et nombre de commits entre les deux (GitHub).
 # Résultats gardés dans input-cache.json (un commit ne change pas).
 lock_diff() { # ancien, nouveau
-  local json n i type owner repo url from to sys cache fv tv commits
+  local json n i type owner repo url from to sys cache fv tv commits build
   json=$(lock_diff_raw "$1" "$2")
   n=$(jq length <<<"$json")
   [ "$n" -gt 0 ] || { echo "$json" && return; }
@@ -935,8 +968,10 @@ lock_diff() { # ancien, nouveau
         fi
       fi
     fi
-    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" \
-      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c}' <<<"$json")
+    build=null
+    [ "$type" != github ] || [ "$to" = - ] || build=$(ci_status "$owner" "$repo" "$to" "$cache")
+    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" --argjson b "$build" \
+      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c, build: $b}' <<<"$json")
   done
   echo "$json"
 }

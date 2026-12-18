@@ -36,6 +36,10 @@ Home Manager autonome et Flatpak (installation user).
   est lue) et appliqués sans rebuild ; l'horaire passe par une surcharge
   utilisateur du timer. Les valeurs par défaut viennent du module NixOS.
 
+- **Build des entrées** : pour les entrées GitHub, l'état des GitHub Actions
+  du commit visé est interrogé (cache dans `input-cache.json`) ; une entrée
+  dont le dernier build a échoué porte l'étiquette « build échoué ».
+
 Le nom est défini à un seul endroit, `meta.nix`.
 
 ## Utilisation
