@@ -33,6 +33,7 @@ qt_add_qml_module(${APP_NAME}-ui
     qml/FlatButton.qml
     qml/FlatTab.qml
     qml/FlatScrollBar.qml
+    qml/FlatScrollView.qml
     qml/SplitButton.qml
     qml/ClickableRow.qml
     qml/SectionHeader.qml

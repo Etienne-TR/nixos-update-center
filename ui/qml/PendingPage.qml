@@ -164,14 +164,12 @@ Item {
         return t ? t[0].toUpperCase() + t.slice(1) : "";
     }
 
-    ScrollView {
+    FlatScrollView {
         id: scroll
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        ScrollBar.vertical: FlatScrollBar {}
-        ScrollBar.horizontal: FlatScrollBar {}
         contentWidth: availableWidth
         clip: true
 
@@ -186,6 +184,9 @@ Item {
             Card {
                 id: flakeCard
                 flat: true
+                // Première section : pas de séparation au-dessus, la marge
+                // de la fenêtre suffit (comme dans les autres onglets).
+                topPadding: 0
                 readonly property var online: confCard.online
                 readonly property var adopted: confCard.lockInputs
                 function askUnadopt() {

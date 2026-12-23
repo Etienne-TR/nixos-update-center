@@ -5,9 +5,7 @@ import org.kde.kirigami as Kirigami
 
 // Réglages de la routine : écrits dans ~/.config/<nom>/settings.json par
 // dessus ceux de la configuration NixOS, appliqués sans rebuild (bouton Enregistrer).
-ScrollView {
-    ScrollBar.vertical: FlatScrollBar {}
-    ScrollBar.horizontal: FlatScrollBar {}
+FlatScrollView {
     id: page
     contentWidth: availableWidth
     clip: true

@@ -26,10 +26,8 @@ Rectangle {
     radius: window.cornerRadius
     clip: true
 
-    ScrollView {
+    FlatScrollView {
         anchors.fill: parent
-        ScrollBar.vertical: FlatScrollBar {}
-        ScrollBar.horizontal: FlatScrollBar {}
 
         Flickable {
             id: flick
