@@ -342,7 +342,7 @@ ApplicationWindow {
             return "";
         }
         function readLog() {
-            if (kind === "check") log = backend.checkLog;
+            if (kind === "check") log = backend.checkLogs[taskId.slice("check:".length)] || "";
             else if (kind === "prebuild") { backend.refreshPrebuildLog(); log = backend.prebuildLog; }
             else {
                 const path = kind === "flatpak" ? (backend.flatpakRun.log || "")

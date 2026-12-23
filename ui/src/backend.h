@@ -38,8 +38,10 @@ class Backend : public QObject {
   // Vérifications en cours, en même temps : quick, all, system, home,
   // config, flake, flatpak.
   Q_PROPERTY(QStringList pendingParts READ pendingParts NOTIFY pendingChanged)
-  // Étapes de la dernière recherche (sortie d'erreur du moteur), en direct.
+  // Étapes des dernières recherches (sortie d'erreur du moteur), en direct :
+  // toutes à la suite (Journal), et une par recherche (bandeaux).
   Q_PROPERTY(QString checkLog READ checkLog NOTIFY checkLogChanged)
+  Q_PROPERTY(QVariantMap checkLogs READ checkLogs NOTIFY checkLogChanged)
   // Flatpaks en pause (unité gelée par systemd).
   Q_PROPERTY(bool flatpakPaused READ flatpakPaused NOTIFY flatpakRunChanged)
   Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
@@ -83,7 +85,8 @@ class Backend : public QObject {
     return {};
   }
   QStringList pendingParts() const { return m_pendingParts; }
-  QString checkLog() const { return m_checkLog; }
+  QString checkLog() const;
+  QVariantMap checkLogs() const { return m_checkLogs; }
   bool flatpakPaused() const { return m_flatpakPaused; }
   int pendingCount() const;
   QVariantList history() const { return m_history; }
@@ -202,7 +205,7 @@ class Backend : public QObject {
   qint64 m_logPos = 0;
   double m_progress = -1;
   QStringList m_pendingParts;
-  QString m_checkLog;
+  QVariantMap m_checkLogs; // clé de la recherche → ses étapes
   bool m_flatpakPaused = false;
   QHash<QString, QProcess *> m_checkProcs;
   QDateTime m_pendingMtime, m_flatpaksMtime, m_historyMtime;

@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <algorithm>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -484,15 +485,19 @@ void Backend::runPending(const QStringList &args) {
   if (m_pendingParts.contains(key) || m_pendingParts.contains("all")
       || ((key == "system" || key == "home") && m_pendingParts.contains("config")))
     return;
+  // Nouvelle série de recherches (aucune autre visible) : journaux vidés.
+  if (key != "quick" && std::all_of(m_pendingParts.cbegin(), m_pendingParts.cend(),
+                                    [](const QString &p) { return p == "quick"; }))
+    m_checkLogs.clear();
   m_pendingParts.append(key);
   emit pendingChanged();
   auto *p = new QProcess(this);
   // Recherche visible (pas la rapide) : ses étapes pour le Journal.
   if (key != "quick") {
-    m_checkLog = QString("$ nixos-update-center-engine pending %1\n").arg(args.join(' '));
+    m_checkLogs.insert(key, QString("$ nixos-update-center-engine pending %1\n").arg(args.join(' ')));
     emit checkLogChanged();
-    connect(p, &QProcess::readyReadStandardError, this, [this, p] {
-      m_checkLog += QString::fromUtf8(p->readAllStandardError());
+    connect(p, &QProcess::readyReadStandardError, this, [this, p, key] {
+      m_checkLogs.insert(key, m_checkLogs.value(key).toString() + QString::fromUtf8(p->readAllStandardError()));
       emit checkLogChanged();
     });
   }
@@ -519,6 +524,12 @@ void Backend::runPending(const QStringList &args) {
     }
   });
   p->start(m_engine, QStringList{"pending"} + args);
+}
+
+QString Backend::checkLog() const {
+  QStringList logs;
+  for (const QVariant &log : m_checkLogs) logs << log.toString();
+  return logs.join('\n');
 }
 
 // Recherche complète : trois actions indépendantes en parallèle, chacune
