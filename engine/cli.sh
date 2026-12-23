@@ -19,7 +19,7 @@ Usage : @name@ <commande> [arguments]
 
   install [CIBLE…]   mettre à jour, et suivre la sortie en direct
   status             état de l'exécution et de ce qui attend
-  check              chercher les mises à jour (flake update + préparation)
+  check              chercher les mises à jour, sans rien modifier ni télécharger
   pending            détail de ce qui attend d'être installé (JSON)
   follow             suivre la mise à jour en cours, ou le résultat de la dernière
   stop [CIBLE]       arrêter la mise à jour en cours
@@ -88,7 +88,19 @@ Sans cible : la mise à jour en cours et celle des Flatpaks lancée à part.
 Le téléchargement des Flatpaks en préparation n'est pas arrêté.
 USAGE
       ;;
-    check | pending | news | boost) usage | grep -A0 "^  $1 " ;;
+    check)
+      cat <<'USAGE'
+Usage : @name@ check
+
+Cherche les nouvelles versions des entrées du flake, évalue ce qui reste à
+installer et liste les mises à jour Flatpak. flake.lock n'est pas modifié,
+rien n'est construit ni installé, aucun Flatpak n'est téléchargé (Nix lit
+les sources des nouvelles versions pour les comparer).
+
+Pour adopter les nouvelles versions : « @name@ install flake ».
+USAGE
+      ;;
+    pending | news | boost) usage | grep -A0 "^  $1 " ;;
     *) die "commande inconnue : $1" ;;
   esac
 }

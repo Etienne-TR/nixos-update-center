@@ -9,10 +9,11 @@
 #                  @name@-prebuild)
 #   pending        calcule ce qui attend d'être installé (pending.json)
 #   generations    générations système et Home Manager, en JSON
-#   check          chercher les mises à jour : nix flake update (commit),
-#                  puis préparation en arrière-plan
+#   check          chercher les mises à jour, sans rien modifier ni
+#                  télécharger de Flatpak
 #   weekly [--manual]
-#                  routine hebdomadaire : check, puis notification
+#                  routine hebdomadaire : nix flake update (commit),
+#                  préparation en arrière-plan, puis notification
 #   settings, apply-settings
 #                  réglages de la routine (settings.json) : effectifs, appliquer
 #   news           nouveautés Home Manager du dernier switch qui en avait
@@ -1589,7 +1590,7 @@ flatpak_versions() {
 
 # ─────────────────────────── weekly ───────────────────────────
 
-# Chercher les mises à jour (routine hebdomadaire, bouton de l'interface) :
+# Routine hebdomadaire et bouton de l'interface :
 # mise à jour du flake dans l'unité de mise à jour (commit de flake.lock,
 # sans push), puis préparation en arrière-plan dans tous les cas (Flatpaks),
 # qui calcule à la fin ce qui attend d'être installé. Code 0 si flake.lock a
@@ -1619,6 +1620,27 @@ cmd_check() {
     echo "flake.lock inchangé : seulement la préparation des Flatpaks."
     return 3
   fi
+}
+
+# « @name@ check » : chercher seulement. Ni flake.lock, ni construction, ni
+# téléchargement de Flatpak (nix flake update à blanc et évaluation).
+cmd_search() {
+  local started file="$state/pending.json"
+  started=$(now)
+  # Flatpaks d'abord : la vérification Nix n'a alors pas à les relancer à part.
+  "$0" pending --only flatpak >/dev/null
+  "$0" pending --only nix >/dev/null
+  if [ "$(jq -r '.upstream.time // 0' "$file")" -lt "$started" ]; then
+    echo "La recherche des nouvelles versions du flake a échoué (réseau ?)." >&2
+    return 1
+  fi
+  jq -r 'def rev: .rev // "" | .[0:7];
+    .upstream.inputs as $i
+    | if ($i | length) == 0 then "Entrées du flake : aucune nouvelle version"
+      else "Entrées du flake, nouvelles versions :",
+        ($i[] | "  \(.name) : \(if .from == null then "nouvelle entrée" else "\(.from | rev) → \(.to | rev)" end)")
+      end' "$file"
+  "$NAME" status | grep -E '^(Configuration Nix|Flatpaks :)'
 }
 
 # Routine hebdomadaire : recherche, puis, si flake.lock a changé,
@@ -1939,12 +1961,7 @@ case "$cmd" in
   weekly) cmd_weekly "$@" ;;
   apply-settings) cmd_apply_settings ;;
   settings) cmd_settings ;;
-  check)
-    rc=0
-    cmd_check || rc=$?
-    [ "$rc" -ne 3 ] || rc=0
-    exit "$rc"
-    ;;
+  check) cmd_search ;;
   open-update) open_update ;;
   open-journal) open_terminal "$0" journal ;;
   journal) cmd_journal ;;
