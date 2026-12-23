@@ -31,18 +31,22 @@ Item {
              : p.kind.startsWith("R") ? "retiré"
              : p.change + (p.kind.startsWith("D") ? " (version plus ancienne)" : "");
     }
-    // Retard de la révision que tu as (date a) sur la plus récente (date b),
-    // en jours. Moins d'un jour : le moment de la plus récente, « aujourd'hui
-    // 12:50 ».
+    // « aujourd'hui 12:50 », « hier », ou vide pour un jour plus ancien.
+    // window.now : réévalué avec le temps (passage de minuit).
+    function recentDay(secs) {
+        const t = new Date(secs * 1000), day = new Date(window.now && Date.now());
+        if (t.toDateString() === day.toDateString())
+            return "aujourd'hui " + t.toLocaleTimeString(Qt.locale("fr_FR"), "HH:mm");
+        day.setDate(day.getDate() - 1);
+        return t.toDateString() === day.toDateString() ? "hier" : "";
+    }
+    // Retard de la révision que tu as (date a) sur la plus récente (date b) :
+    // le jour de la plus récente si c'est aujourd'hui ou hier, sinon le
+    // nombre de jours entre les deux.
     function lagLabel(a, b) {
         if (!a || !b) return "";
-        const d = Math.round((b - a) / 86400);
-        if (d > 0) return d === 1 ? "1 jour" : d + " jours";
-        const t = new Date(b * 1000), day = new Date();
-        const time = t.toLocaleTimeString(Qt.locale("fr_FR"), "HH:mm");
-        if (t.toDateString() === day.toDateString()) return "aujourd'hui " + time;
-        day.setDate(day.getDate() - 1);
-        return (t.toDateString() === day.toDateString() ? "hier" : shortDate(b)) + " " + time;
+        const d = Math.max(1, Math.round((b - a) / 86400));
+        return recentDay(b) || (d === 1 ? "1 jour" : d + " jours");
     }
     function revLabel(input) {
         if (!input.from) return "nouvelle entrée" + (input.toVersion ? " · " + input.toVersion : "");
@@ -215,7 +219,7 @@ Item {
                         actions: modelData.base.actions || null
                         // Entrée à jour : sa révision et sa date dans flake.lock.
                         label: modelData.online || modelData.adopted ? page.revLabel(modelData.input)
-                             : modelData.base.rev ? modelData.base.rev.slice(0, 7) + " · " + page.shortDate(modelData.base.date) : ""
+                             : modelData.base.rev ? modelData.base.rev.slice(0, 7) + " · " + (page.recentDay(modelData.base.date) || page.shortDate(modelData.base.date)) : ""
                         url: page.compareUrl(modelData.input)
                         updatable: modelData.online
                         adopted: modelData.adopted
