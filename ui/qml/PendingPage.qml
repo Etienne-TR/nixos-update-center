@@ -31,14 +31,20 @@ Item {
              : p.kind.startsWith("R") ? "retiré"
              : p.change + (p.kind.startsWith("D") ? " (version plus ancienne)" : "");
     }
+    // Retard de la révision que tu as (date a) sur la plus récente (date b),
+    // en jours. Moins d'un jour : le moment de la plus récente, « aujourd'hui
+    // 12:50 ».
+    function lagLabel(a, b) {
+        if (!a || !b) return "";
+        const d = Math.round((b - a) / 86400);
+        if (d > 0) return d === 1 ? "1 jour" : d + " jours";
+        const t = new Date(b * 1000), day = new Date();
+        const time = t.toLocaleTimeString(Qt.locale("fr_FR"), "HH:mm");
+        if (t.toDateString() === day.toDateString()) return "aujourd'hui " + time;
+        day.setDate(day.getDate() - 1);
+        return (t.toDateString() === day.toDateString() ? "hier" : shortDate(b)) + " " + time;
+    }
     function revLabel(input) {
-        // Retard de la révision que tu as sur la plus récente, en jours
-        // (dates des deux commits).
-        const lag = (a, b) => {
-            if (!a || !b) return "";
-            const d = Math.round((b - a) / 86400);
-            return d <= 0 ? "< 1 jour" : d === 1 ? "1 jour" : d + " jours";
-        };
         if (!input.from) return "nouvelle entrée" + (input.toVersion ? " · " + input.toVersion : "");
         const parts = [];
         // Version si elle est connue : « a → b », ou une seule si elle ne
@@ -48,7 +54,7 @@ Item {
         else if (input.toVersion || input.fromVersion)
             parts.push(input.toVersion || input.fromVersion);
         // « 936 commits (1 jour) » : nombre de commits, puis le retard.
-        const l = lag(input.from.date, input.to.date);
+        const l = lagLabel(input.from.date, input.to.date);
         const c = input.commits ? input.commits + " commit" + (input.commits > 1 ? "s" : "") : "";
         if (c || l) parts.push(c && l ? c + " (" + l + ")" : c || "(" + l + ")");
         return parts.join(" · ");
@@ -614,11 +620,7 @@ Item {
                                 const m = fpRow.modelData, parts = [];
                                 if (m.fromVersion && m.toVersion)
                                     parts.push(m.fromVersion === m.toVersion ? m.toVersion : m.fromVersion + " → " + m.toVersion);
-                                let lag = "";
-                                if (m.fromDate && m.toDate) {
-                                    const d = Math.round((m.toDate - m.fromDate) / 86400);
-                                    lag = d <= 0 ? "< 1 jour" : d === 1 ? "1 jour" : d + " jours";
-                                }
+                                const lag = page.lagLabel(m.fromDate, m.toDate);
                                 if (m.size) parts.push(m.size + (lag ? " (" + lag + ")" : ""));
                                 else if (lag) parts.push("(" + lag + ")");
                                 return parts.join(" · ");
