@@ -439,7 +439,7 @@ void Backend::gitAdd(const QStringList &paths) {
   });
 }
 
-void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"stop"}); }
+void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"stop", "config"}); }
 void Backend::startPrebuild(const QStringList &args) { engine(QStringList{"start-prebuild"} + args); }
 void Backend::stopPrebuild() { engine({"stop-prebuild"}); }
 void Backend::boostPrebuild(bool boost) { engine({boost ? "boost" : "slow"}); }

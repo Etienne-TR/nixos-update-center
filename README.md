@@ -75,7 +75,8 @@ nixos-update-center install config     # système et Home Manager
 nixos-update-center install flake all  # nix flake update puis tout
 nixos-update-center status [--json]    # exécution en cours, ce qui attend
 nixos-update-center check              # chercher les mises à jour
-nixos-update-center follow | stop
+nixos-update-center follow             # suivre, ou résultat de la dernière
+nixos-update-center stop [config|flatpak]
 nixos-update-center rollback system 42
 nixos-update-center help [commande]
 ```

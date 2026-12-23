@@ -117,6 +117,8 @@ run_id="" run_state="" run_step="" run_started=0 run_finished="null" run_log=""
 run_progress="null"
 # Journal des Flatpaks tant qu'ils tournent en parallèle.
 run_flatpak_log=""
+# Flatpaks lancés à part par cette exécution (la ligne de commande les attend).
+run_flatpak_split=false
 part_order=()
 declare -A part_label=() part_state=()
 notes=()
@@ -159,9 +161,11 @@ run_record() {
     --argjson started "$run_started" --argjson finished "$run_finished" \
     --argjson parts "$(parts_json)" --argjson notes "$(notes_json)" \
     --arg log "$run_log" --arg flatpakLog "$run_flatpak_log" --argjson progress "$run_progress" --argjson pid "$$" \
+    --argjson flatpakSplit "$run_flatpak_split" \
     '{id: $id, state: $state, step: $step, started: $started,
       finished: $finished, parts: $parts, notes: $notes, log: $log,
-      flatpakLog: $flatpakLog, progress: $progress, pid: $pid}'
+      flatpakLog: $flatpakLog, progress: $progress, pid: $pid,
+      flatpakSplit: $flatpakSplit}'
 }
 
 write_run() { run_record | write_json "$run_json"; }
@@ -637,13 +641,18 @@ cmd_run() {
   # Les Flatpaks ne dépendent pas de Nix : avec d'autres parties, ils sont
   # lancés à part (unité et action à eux, comme « Mettre à jour » de leur
   # carte) et la suite n'attend pas.
-  if [ -n "$flatpak" ] && [ "${#part_order[@]}" -gt 1 ]; then
+  # Un téléchargement en cours dans cette unité n'installe rien : les
+  # Flatpaks passent alors à la suite (part_flatpak attend son verrou).
+  if [ -n "$flatpak" ] && [ "${#part_order[@]}" -gt 1 ] &&
+    ! { systemctl --user is-active --quiet "$NAME-flatpak" &&
+      [ "$(jq -r '.parts[0].id // ""' "$state/flatpak.json" 2>/dev/null)" = flatpak_download ]; }; then
     local o=()
     for id in "${part_order[@]}"; do [ "$id" = flatpak ] || o+=("$id"); done
     part_order=("${o[@]}")
     if systemctl --user is-active --quiet "$NAME-flatpak" ||
       systemd-run --user --collect --quiet --unit="$NAME-flatpak" --setenv=PATH="$PATH" "$0" flatpak-update; then
       echo "Flatpaks : mis à jour à part (action « Mise à jour des Flatpaks »)."
+      run_flatpak_split=true
     else
       echo "Lancement des Flatpaks à part impossible : à la suite."
       part_order+=(flatpak)
