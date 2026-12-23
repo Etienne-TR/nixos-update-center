@@ -302,14 +302,18 @@ void Backend::updateSummary() {
   }
 }
 
-void Backend::startUpdate(const QStringList &parts) {
+void Backend::startRun(const QStringList &args) {
   // Une vérification Nix en cours évaluerait la même config que la mise à
   // jour, en parallèle et pour rien (elle est refaite à la fin) : arrêtée.
   // Celle des Flatpaks (indépendante) et la rapide (git) continuent.
   for (const QString &part : m_checkProcs.keys())
     if (part != "flatpak" && part != "quick") stopCheck(part);
-  QProcess::startDetached(QStringLiteral(APP_NAME), QStringList{"--background"} + parts);
+  QProcess::startDetached(QStringLiteral(APP_NAME), args);
   emit runStarted();
+}
+
+void Backend::startUpdate(const QStringList &targets) {
+  startRun(QStringList{"install", "--background"} + targets);
 }
 
 // La routine elle-même (même notification), dans sa propre unité : elle
@@ -406,7 +410,16 @@ void Backend::resetRoutine() {
   runEngine({"apply-settings"}, [this](int, const QByteArray &) { refreshRoutine(); });
 }
 
-void Backend::updateInput(const QString &name) { startUpdate({"--flake-input", name}); }
+void Backend::updateInput(const QString &name) { startUpdate({"--input", name}); }
+// Une entrée ramenée à sa révision précédente (flake.lock seul change, comme
+// une adoption : reste à installer).
+void Backend::rollbackInput(const QString &name) {
+  runEngine({"rollback-input", name}, [this](int code, const QByteArray &out) {
+    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    refreshPending(true);
+    refreshPart("flake");
+  });
+}
 void Backend::unadopt(const QString &name) {
   QStringList args{"unadopt"};
   if (!name.isEmpty()) args << name;
@@ -426,7 +439,7 @@ void Backend::gitAdd(const QStringList &paths) {
   });
 }
 
-void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"--stop"}); }
+void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"stop"}); }
 void Backend::startPrebuild(const QStringList &args) { engine(QStringList{"start-prebuild"} + args); }
 void Backend::stopPrebuild() { engine({"stop-prebuild"}); }
 void Backend::boostPrebuild(bool boost) { engine({boost ? "boost" : "slow"}); }
@@ -452,11 +465,11 @@ void Backend::refreshPrebuildLog() {
 void Backend::openPrebuildJournal() { engine({"open-journal"}); }
 
 void Backend::rollbackSystem(int generation) {
-  startUpdate({"--rollback-system", QString::number(generation)});
+  startRun({"rollback", "system", QString::number(generation), "--background"});
 }
 
 void Backend::rollbackHome(int generation) {
-  startUpdate({"--rollback-home", QString::number(generation)});
+  startRun({"rollback", "home", QString::number(generation), "--background"});
 }
 
 // Plusieurs vérifications peuvent tourner en même temps (Flatpak à côté de

@@ -6,8 +6,6 @@
 # configuration qui l'utilise.
 {
   name = "nixos-update-center";
-  # Commande tapée dans le terminal (inchangée pour garder l'habitude).
-  command = "update";
   # Nom affiché (notifications, fenêtre, info-bulle).
   title = "Mises à jour";
 }

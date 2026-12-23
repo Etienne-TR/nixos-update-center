@@ -105,7 +105,7 @@ class Backend : public QObject {
   QVariantMap routine() const { return m_routine; }
   QVariantMap flatpakAvailable() const { return m_flatpakAvailable; }
 
-  Q_INVOKABLE void startUpdate(const QStringList &parts);
+  Q_INVOKABLE void startUpdate(const QStringList &targets);
   Q_INVOKABLE void checkUpdates();
   // Flatpaks seuls, dans leur propre unité : possible pendant une exécution.
   // refs vide : toutes ; sinon ces applications seulement.
@@ -117,6 +117,8 @@ class Backend : public QObject {
   Q_INVOKABLE void stopCheck(const QString &part);
   // nix flake update <entrée> (commit de flake.lock), dans l'unité de mise à jour.
   Q_INVOKABLE void updateInput(const QString &name);
+  // Une entrée ramenée à sa révision précédente (à installer).
+  Q_INVOKABLE void rollbackInput(const QString &name);
   // Annule les adoptions pas encore installées (flake.lock committé) :
   // toutes, ou une seule entrée.
   Q_INVOKABLE void unadopt(const QString &name = {});
@@ -168,6 +170,8 @@ class Backend : public QObject {
   void runStarted();
 
  private:
+  // Lance une exécution par la ligne de commande (install, rollback).
+  void startRun(const QStringList &args);
   void poll();
   void readRun();
   void readFlatpakRun();

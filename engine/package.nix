@@ -1,4 +1,4 @@
-# Moteur : <name>-engine, la commande `update`, <name>-root (actions root
+# Moteur : <name>-engine, la commande <name>, <name>-root (actions root
 # par sudo), <name>-progress (avancement de nix build) et hm-nouveautes.
 {
   lib,
@@ -21,19 +21,17 @@
   meta,
 }:
 let
-  inherit (meta) name command;
+  inherit (meta) name;
   subst =
     extra: file:
     lib.replaceStrings
       ([
         "@name@"
         "@title@"
-        "@command@"
       ] ++ lib.attrNames extra)
       ([
         name
         meta.title
-        command
       ] ++ lib.attrValues extra)
       (builtins.readFile file);
 
@@ -62,10 +60,8 @@ let
     text = subst { } ./engine.sh;
   };
 
-  # Commande principale, au nom du projet : toujours installée, utilisée
-  # par l'interface et la routine. `update` (meta.command) en est un alias,
-  # que le module NixOS peut ne pas installer (cohabitation avec un ancien
-  # `update`).
+  # La ligne de commande, au nom du projet : utilisée aussi par l'interface
+  # et la routine.
   cli = writeShellApplication {
     inherit name;
     runtimeInputs = [
@@ -86,11 +82,6 @@ let
     text = subst { } ./root.sh;
   };
 
-  alias = writeShellApplication {
-    name = command;
-    text = ''exec ${cli}/bin/${name} "$@"'';
-  };
-
   news = writeShellApplication {
     name = "hm-nouveautes";
     text = ''exec ${engine}/bin/${name}-engine news "$@"'';
@@ -104,17 +95,6 @@ symlinkJoin {
     root
     progress
   ];
-  # Installés par le module NixOS si command.enable : `update` et
-  # hm-nouveautes (noms que peut déjà prendre une ancienne installation).
-  passthru = {
-    inherit engine cli root;
-    commands = symlinkJoin {
-      name = "${name}-commands";
-      paths = [
-        alias
-        news
-      ];
-    };
-  };
+  passthru = { inherit engine cli root news; };
   meta.mainProgram = name;
 }

@@ -23,7 +23,7 @@ Item {
     // passe en premier dans l'exécution ; --flatpak ignoré s'ils sont
     // désactivés).
     function adoptAndInstallAll() {
-        backend.startUpdate(["--flake", "--system", "--home", "--flatpak"]);
+        backend.startUpdate(["flake", "system", "home", "flatpak"]);
     }
     // « 1.2 → 1.3 », « ajouté (1.3) », « retiré »…
     function packageChange(p) {
@@ -204,11 +204,16 @@ Item {
                     InputRow {
                         required property var modelData
                         input: modelData.input
-                        label: page.revLabel(modelData.input)
+                        base: modelData.base
+                        own: modelData.base.own === true
+                        actions: modelData.base.actions || null
+                        // Entrée à jour : sa révision et sa date dans flake.lock.
+                        label: modelData.online || modelData.adopted ? page.revLabel(modelData.input)
+                             : modelData.base.rev ? modelData.base.rev.slice(0, 7) + " · " + page.shortDate(modelData.base.date) : ""
                         url: page.compareUrl(modelData.input)
                         updatable: modelData.online
                         adopted: modelData.adopted
-                        status: modelData.online ? "disponible" : "adoptée"
+                        status: modelData.online ? "disponible" : modelData.adopted ? "adoptée" : ""
                     }
                 }
                 actions: [
@@ -220,7 +225,7 @@ Item {
                         mainEnabled: flakeCard.online.length > 0 && window.idle(["prebuild"])
                         iconName: "media-playback-start-symbolic"
                         text: "Tout adopter"
-                        onClicked: backend.startUpdate(["--flake"])
+                        onClicked: backend.startUpdate(["flake"])
                         MenuDivider { title: "Préparation" }
                         MenuEntry {
                             text: "Tout adopter et préparer"
@@ -233,7 +238,7 @@ Item {
                             text: "Tout adopter et installer"
                             enabled: flakeCard.online.length > 0 && window.idle(["prebuild"])
                             reason: flakeCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
-                            onTriggered: backend.startUpdate(["--flake", "--system", "--home"])
+                            onTriggered: backend.startUpdate(["flake", "system", "home"])
                         }
                         // Installe ce qui est déjà adopté (avec la
                         // configuration Nix).
@@ -241,7 +246,7 @@ Item {
                             text: "Installer les entrées adoptées"
                             enabled: flakeCard.adopted.length > 0
                             reason: "aucune adoption"
-                            onTriggered: backend.startUpdate(["--system", "--home"])
+                            onTriggered: backend.startUpdate(["system", "home"])
                         }
                         MenuDivider { title: "Annulation" }
                         MenuEntry {
@@ -301,12 +306,22 @@ Item {
                 readonly property var packages: (sys.changed === true ? (sys.packages || []).map(p => Object.assign({ scope: "système" }, p)) : [])
                     .concat(home.changed === true ? (home.packages || []).map(p => Object.assign({ scope: "utilisateur" }, p)) : [])
                 readonly property var online: page.upstream.inputs || []
-                // Une ligne par entrée : disponible en ligne (et peut-être déjà
-                // adoptée dans une version plus ancienne), ou seulement adoptée.
+                // Une ligne par entrée directe du flake, toujours (même à jour,
+                // pour la gérer) : disponible en ligne (et peut-être déjà
+                // adoptée dans une version plus ancienne), adoptée, ou à jour.
+                readonly property var direct: page.pending.flakeInputs || []
                 readonly property var entries: {
-                    const out = online.map(i => ({ input: i, online: true, adopted: lockInputs.some(l => l.name === i.name) }));
+                    const out = direct.map(d => {
+                        const o = online.find(i => i.name === d.name), l = lockInputs.find(i => i.name === d.name);
+                        return { input: o || l || { name: d.name }, base: d, online: !!o, adopted: !!l };
+                    });
+                    // Entrées pas (encore) dans flake.lock, ou liste pas encore
+                    // calculée : celles que la recherche ou flake.lock donnent.
+                    for (const o of online)
+                        if (!direct.some(d => d.name === o.name)) out.push({ input: o, base: {}, online: true, adopted: lockInputs.some(l => l.name === o.name) });
                     for (const l of lockInputs)
-                        if (!online.some(i => i.name === l.name)) out.push({ input: l, online: false, adopted: true });
+                        if (!direct.some(d => d.name === l.name) && !online.some(i => i.name === l.name))
+                            out.push({ input: l, base: {}, online: false, adopted: true });
                     // De A à Z seulement : l'étiquette dit l'état.
                     return out.sort((a, b) => a.input.name.localeCompare(b.input.name));
                 }
@@ -504,7 +519,7 @@ Item {
                         visible: (!confCard.allInstalled || confCard.lockInputs.length > 0 || confCard.online.length > 0) && !window.running
                         iconName: "media-playback-start-symbolic"
                         text: "Installer"
-                        onClicked: backend.startUpdate(["--system", "--home"])
+                        onClicked: backend.startUpdate(["system", "home"])
                         // Par étape : préparer (construire sans activer),
                         // puis installer.
                         MenuDivider { title: "Préparation" }
@@ -530,7 +545,7 @@ Item {
                             text: "Tout adopter et installer"
                             enabled: confCard.online.length > 0 && window.idle(["prebuild"])
                             reason: confCard.online.length === 0 ? "rien à adopter" : "préparation en cours"
-                            onTriggered: backend.startUpdate(["--flake", "--system", "--home"])
+                            onTriggered: backend.startUpdate(["flake", "system", "home"])
                         }
                         MenuEntry {
                             // Chaque partie pour elle-même : active dès
@@ -538,13 +553,13 @@ Item {
                             text: "Installer NixOS seulement"
                             enabled: confCard.sys.changed !== false
                             reason: "à jour"
-                            onTriggered: backend.startUpdate(["--system"])
+                            onTriggered: backend.startUpdate(["system"])
                         }
                         MenuEntry {
                             text: "Installer Home Manager seulement"
                             enabled: confCard.home.changed !== false
                             reason: "à jour"
-                            onTriggered: backend.startUpdate(["--home"])
+                            onTriggered: backend.startUpdate(["home"])
                         }
                     },
                     // Vérifie la configuration et cherche les nouvelles versions.

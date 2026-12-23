@@ -1,10 +1,10 @@
 # @name@-engine : moteur du centre de mises à jour.
 #
-# Sous-commandes (l'utilisateur tape plutôt `@command@`, cf. cli.sh) :
+# Sous-commandes (l'utilisateur tape plutôt `@name@`, cf. cli.sh) :
 #   run [--system] [--home] [--flatpak] [--all] [--flake]
 #       [--rollback-system N] [--rollback-home N]
 #                  la mise à jour elle-même ; lancée dans l'unité utilisateur
-#                  @name@-run par `@command@` ou par l'interface
+#                  @name@-run par `@name@` ou par l'interface
 #   prebuild       préparation en arrière-plan (root, service système
 #                  @name@-prebuild)
 #   pending        calcule ce qui attend d'être installé (pending.json)
@@ -605,7 +605,7 @@ cmd_run() {
   run_log="$state/runs/$run_id.log"
   run_started=$(now) run_state=running
   if [ -n "${UPDATE_CENTER_COLOR:-}" ] || [ -t 1 ]; then bold=$'\e[1m' reset=$'\e[0m'; fi
-  # Journal de l'exécution dans un fichier (suivi par `@command@` et
+  # Journal de l'exécution dans un fichier (suivi par `@name@` et
   # l'interface) en plus de la sortie (journal de l'unité).
   exec > >(tee -a "$run_log") 2>&1
   # Garder les 90 derniers journaux (un par partie).
@@ -627,7 +627,7 @@ cmd_run() {
   [ -z "$flatpak" ] || add_part flatpak "Flatpak"
   write_run
 
-  # Arrêt demandé (`@command@ --stop`, interface) : noté avant de sortir.
+  # Arrêt demandé (`@name@ stop`, interface) : noté avant de sortir.
   trap 'run_state=stopped run_finished=$(now); write_run; write_part_records; exit 143' TERM
 
   cd "$flake"
@@ -709,7 +709,7 @@ cmd_run() {
     else
       echo "$pending"
       push_note="push reporté : voir le journal"
-      echo "Non envoyés (un switch a échoué) : ils partiront au prochain update réussi."
+      echo "Non envoyés (un switch a échoué) : ils partiront à la prochaine mise à jour réussie."
     fi
   fi
 
@@ -721,9 +721,9 @@ cmd_run() {
   fi
 
   if [ "$news_count" -eq 1 ]; then
-    notes+=("1 nouveauté Home Manager : @command@ --news")
+    notes+=("1 nouveauté Home Manager : @name@ news")
   elif [ "$news_count" -gt 1 ]; then
-    notes+=("$news_count nouveautés Home Manager : @command@ --news")
+    notes+=("$news_count nouveautés Home Manager : @name@ news")
   fi
   for id in "${patched_ko[@]}"; do notes+=("⚠ patch désactivé ($id)"); done
   [ -z "$push_note" ] || notes+=("$push_note")
@@ -920,7 +920,7 @@ ci_status() { # propriétaire, dépôt, commit, cache
 # "missing" est revérifié à chaque fois (une requête HEAD par cache), puisque
 # le workflow du dépôt finit par envoyer le binaire.
 substitutable() { # référence de flake, système, cache
-  local r="$1" key out v c narinfo hash
+  local r="$1" key out v c hash
   key="o:$r"
   if v=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
     out=$v
@@ -936,6 +936,91 @@ substitutable() { # référence de flake, système, cache
     if curl -fsI --max-time 5 "${c%/}/$hash.narinfo" >/dev/null 2>&1; then echo '"cached"'; return 0; fi
   done
   echo '"missing"'
+}
+
+# ───────────── entrées directes du flake, et leurs workflows ─────────────
+
+# Requête de l'API GitHub, avec un jeton s'il y en a un (GITHUB_TOKEN, sinon
+# celui de gh) : 5 000 requêtes par heure au lieu de 60. Le jeton passe par
+# l'entrée standard de curl, jamais dans ses arguments.
+github_api() { # chemin de l'API
+  local tok="${GITHUB_TOKEN:-}"
+  [ -n "$tok" ] || tok=$(gh auth token 2>/dev/null || true)
+  if [ -n "$tok" ]; then
+    printf 'Authorization: Bearer %s\n' "$tok" | curl -fsS --connect-timeout 3 --max-time 10 -H @- "https://api.github.com/$1"
+  else
+    curl -fsS --connect-timeout 3 --max-time 10 "https://api.github.com/$1"
+  fi
+}
+
+# Workflows d'un dépôt sur sa branche par défaut : la dernière exécution de
+# chacun, et l'état d'ensemble (failure, running, success ; none sans
+# workflow ; null sans réponse). Revérifié après 10 min, ou tout de suite
+# avec « force » ; un échec de requête garde le dernier état connu.
+repo_actions() { # propriétaire, dépôt, cache, force
+  local key="a:$1/$2" bkey="b:$1/$2" ent t branch res
+  ent=$(jq -c --arg k "$key" '.[$k] // null' "$3" 2>/dev/null || echo null)
+  t=$(jq -r '.t // 0' <<<"$ent")
+  if [ "${4:-}" != force ] && [ $(($(now) - t)) -lt 600 ]; then
+    jq -c '.v' <<<"$ent"
+    return 0
+  fi
+  branch=$(jq -r --arg k "$bkey" '.[$k] // empty' "$3" 2>/dev/null || true)
+  if [ -z "$branch" ]; then
+    branch=$(github_api "repos/$1/$2" 2>/dev/null | jq -r '.default_branch // empty' 2>/dev/null || true)
+    [ -z "$branch" ] || jq --arg k "$bkey" --arg v "$branch" '.[$k] = $v' "$3" | write_json "$3"
+  fi
+  res=""
+  if [ -n "$branch" ]; then
+    res=$(github_api "repos/$1/$2/actions/runs?branch=$branch&per_page=50" 2>/dev/null |
+      jq -c '[.workflow_runs[]?] | group_by(.workflow_id) | map(max_by(.run_number))
+        | map({name, time: .updated_at, url: .html_url,
+               state: (if .status != "completed" then "running"
+                       elif (.conclusion | IN("failure", "timed_out", "startup_failure")) then "failure"
+                       elif .conclusion == "success" then "success" else "other" end)})
+        | {state: (if length == 0 then "none"
+                   elif any(.[]; .state == "failure") then "failure"
+                   elif any(.[]; .state == "running") then "running" else "success" end),
+           workflows: .}' 2>/dev/null) || res=""
+  fi
+  if [ -z "$res" ]; then
+    jq --arg k "$key" --argjson t "$(now)" --argjson old "$ent" '.[$k] = {t: $t, v: ($old.v // null)}' "$3" | write_json "$3"
+    jq -c '.v' <<<"$ent"
+    return 0
+  fi
+  jq --arg k "$key" --argjson t "$(now)" --argjson v "$res" '.[$k] = {t: $t, v: $v}' "$3" | write_json "$3"
+  echo "$res"
+}
+
+# Propriétaire du dépôt git de la configuration (origin), en minuscules : les
+# entrées de ce propriétaire sont les « entrées personnelles ».
+flake_owner() {
+  git -C "$flake" remote get-url origin 2>/dev/null |
+    sed -nE 's#^.*github\.com[:/]([^/]+)/.*$#\L\1#p' | head -n 1
+}
+
+# Entrées directes du flake (celles de flake.nix, pas leurs dépendances), en
+# JSON : nom, source, révision et date dans flake.lock, « own » pour les
+# entrées personnelles, et pour celles-ci l'état des workflows de leur
+# dépôt (« actions », relus au plus toutes les 10 min, ou tout de suite avec
+# « force »).
+direct_inputs() { # flake.lock, [force]
+  local me list acts='{}' o r n
+  me=$(flake_owner)
+  list=$(jq -c --arg me "$me" '. as $L
+    | [ $L.nodes.root.inputs | to_entries[] | select(.value | type == "string")
+        | .key as $n | $L.nodes[.value] as $x
+        | {name: $n, type: ($x.locked.type // null), owner: ($x.locked.owner // null), repo: ($x.locked.repo // null),
+           rev: ($x.locked.rev // null), date: ($x.locked.lastModified // null), ref: ($x.original.ref // null),
+           own: ($x.locked.type == "github" and $me != "" and (($x.locked.owner // "") | ascii_downcase) == $me)} ]
+    | sort_by(.name)' "$1" 2>/dev/null) || { echo "[]"; return 0; }
+  local cache="$state/input-cache.json" force=""
+  [ -s "$cache" ] || echo '{}' >"$cache"
+  [ "${2:-}" != force ] || force=force
+  while IFS=$'\t' read -r n o r; do
+    acts=$(jq -c --arg n "$n" --argjson a "$(repo_actions "$o" "$r" "$cache" "$force")" '.[$n] = $a' <<<"$acts")
+  done < <(jq -r '.[] | select(.own) | [.name, .owner, .repo] | @tsv' <<<"$list")
+  jq -c --argjson a "$acts" 'map(. + {actions: ($a[.name] // null)})' <<<"$list"
 }
 
 # Entrées du flake changées, avec ce qui parle plus qu'un commit : version du
@@ -1176,10 +1261,12 @@ pending_flake_only() {
   mkdir -p "$state"
   tmp=$(mktemp -d)
   if up=$(flake_upstream "$flake/flake.lock" "$tmp"); then
+    local finputs
+    finputs=$(direct_inputs "$flake/flake.lock" force)
     exec 9>"$state/pending-write.lock"
     flock 9
     { [ -s "$file" ] && cat "$file" || echo '{}'; } |
-      jq --argjson up "$up" --argjson t "$(now)" '.upstream = {checked: true, inputs: $up, time: $t}' |
+      jq --argjson up "$up" --argjson fin "$finputs" --argjson t "$(now)" '.upstream = {checked: true, inputs: $up, time: $t} | .flakeInputs = $fin' |
       tee "$file.tmp"
     mv -f "$file.tmp" "$file"
   else
@@ -1329,10 +1416,14 @@ cmd_pending() {
   # 3 : nouvelles versions proposées par le flake, sans toucher flake.lock.
   # Sans elle : reprises de pending.json au moment de l'écrire (une
   # recherche du flake a pu finir entre-temps, en parallèle).
-  local upstream_fresh=""
+  local upstream_fresh="" flake_inputs_json
   if [ -n "$do_flake" ] && upstream=$(flake_upstream "$cur" "$tmp"); then
     upstream_ok=true upstream_time=$(now) upstream_fresh=1
   fi
+  # Entrées directes : révisions de flake.lock toujours à jour, états des
+  # workflows relus au plus toutes les 10 min (cache), même en vérification
+  # rapide.
+  flake_inputs_json=$(direct_inputs "$cur" net)
 
   # Flatpaks : aussi toutes les 5 minutes avec la vérification rapide
   # (quelques secondes).
@@ -1389,6 +1480,7 @@ cmd_pending() {
     --arg tsys "$target_sys" --arg thome "$target_home" --arg head "$head" --arg dirty "$dirty_hash" \
     --arg sysb "$built_sys" --arg homeb "$built_home" \
     --argjson upstream "$upstream" --argjson uptime "$upstream_time" --argjson upok "$upstream_ok" \
+    --argjson flakeInputs "$flake_inputs_json" \
     --argjson unpushed "$unpushed" --argjson uncommitted "$uncommitted" --argjson untracked "$untracked" --argjson uncommittedTimes "$uncommitted_times" \
     --argjson errors "$(jq -R . "$state/pending-errors.tmp" 2>/dev/null | jq -s .)" '
     { time: $time, quickTime: $quickTime, quick: $quick, head: $head, dirtyHash: $dirty,
@@ -1399,6 +1491,7 @@ cmd_pending() {
         home: ({changed: $homec, built: ($homeb != "" and $homeb == $thome), target: $thome, packages: $pkghome} + $homech),
         flake: ($flakech | {commits, dirty}) },
       upstream: {checked: $upok, inputs: $upstream, time: $uptime},
+      flakeInputs: $flakeInputs,
       unpushed: $unpushed,
       uncommitted: $uncommitted, untracked: $untracked, uncommittedTimes: $uncommittedTimes, errors: $errors }' |
     tee "$state/pending.json.tmp"
@@ -1505,7 +1598,7 @@ cmd_check() {
   before=$(sha256sum flake.lock)
   if [ "$(cfg .routine.flakeUpdate)" != true ]; then
     echo "Mise à jour du flake désactivée dans les réglages : préparation avec le flake.lock actuel."
-  elif ! "$NAME" --flake; then
+  elif ! "$NAME" install flake; then
     notify dialog-warning-symbolic "Mise à jour du système" "La mise à jour du flake a échoué."
     return 1
   fi
@@ -1643,7 +1736,7 @@ cmd_settings() {
 # installée, sinon dans un terminal.
 open_update() {
   if command -v "$NAME-ui" >/dev/null; then
-    "$NAME" --background
+    "$NAME" install --background
     systemd-run --user --collect --unit="$NAME-ui-open-$(now)" "$NAME-ui" --show || true
     return
   fi
@@ -1685,7 +1778,7 @@ cmd_start_prebuild() { # [--flake] [--nix | --flatpak] : une seule des deux pré
     esac
     shift
   done
-  if [ -n "$adopt" ] && ! "$NAME" --flake; then
+  if [ -n "$adopt" ] && ! "$NAME" install flake; then
     notify dialog-warning-symbolic "Mise à jour du système" "L'adoption des nouvelles versions a échoué : préparation annulée."
     return 1
   fi
@@ -1698,6 +1791,48 @@ cmd_start_prebuild() { # [--flake] [--nix | --flatpak] : une seule des deux pré
 }
 
 # Préparation arrêtée à la main : pas de reprise au prochain démarrage.
+# Reprend dans flake.lock l'entrée « nom » telle qu'elle est dans une autre
+# version du fichier (JSON) : ses nœuds (elle et ce qu'elle entraîne). Refus
+# si l'un d'eux sert aussi, dans une autre version, à une autre entrée (le
+# reprendre changerait celle-ci).
+lock_restore_input() { # nom, flake.lock source (JSON)
+  local new
+  new=$(jq --argjson A "$2" --arg name "$1" '
+    def reach($l; $k): [$k] + ([$l.nodes[$k].inputs // {} | .[] | select(type == "string")] | map(reach($l; .)) | add // []);
+    ($A.nodes.root.inputs[$name]) as $ak
+    | if $ak == null or (.nodes.root.inputs[$name] | type) != "string" then error("entrée absente de la version source : " + $name) else . end
+    | (reach($A; $ak) | unique) as $keep
+    | . as $B
+    | ([$B.nodes.root.inputs | to_entries[] | select(.key != $name and (.value | type) == "string") | .value as $v | reach($B; $v)] | add // [] | unique) as $used
+    | if any($keep[]; . as $k | ($used | index($k)) != null and $B.nodes[$k] != $A.nodes[$k])
+      then error("changer cette seule entrée est impossible (nœuds partagés avec une autre)")
+      else reduce $keep[] as $k (.; .nodes[$k] = $A.nodes[$k]) | .nodes.root.inputs[$name] = $ak end' flake.lock) || return 1
+  printf '%s\n' "$new" >flake.lock
+  # Nœuds devenus inutiles retirés, le reste inchangé.
+  nix flake lock >/dev/null 2>&1 || true
+}
+
+# Ramène une entrée à sa révision précédente : la plus récente version
+# committée de flake.lock où elle en avait une autre. Comme une adoption, le
+# changement reste à installer (et s'annule de la même façon).
+cmd_rollback_input() { # ENTRÉE
+  systemctl --user is-active --quiet "$NAME-run.service" && die "une mise à jour est en cours"
+  cd "$flake" || die "dossier de configuration introuvable : $flake"
+  local name="${1:-}" cur h rev="" old=""
+  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || die "nom d'entrée invalide : $name"
+  cur=$(jq -r --arg n "$name" '. as $L | $L.nodes[$L.nodes.root.inputs[$n] // ""].locked.rev // empty' flake.lock)
+  [ -n "$cur" ] || die "entrée sans révision dans flake.lock : $name"
+  for h in $(git log --format=%H -n 80 -- flake.lock); do
+    old=$(git show "$h:./flake.lock" 2>/dev/null) || continue
+    rev=$(jq -r --arg n "$name" '. as $L | $L.nodes[$L.nodes.root.inputs[$n] // ""].locked.rev // empty' <<<"$old")
+    [ -z "$rev" ] || [ "$rev" = "$cur" ] || break
+    rev="" old=""
+  done
+  [ -n "$rev" ] || die "aucune révision antérieure de $name dans l'historique de flake.lock"
+  lock_restore_input "$name" "$old" || die "retour en arrière impossible pour $name"
+  echo "$name ramené à ${rev:0:12} (à installer)."
+}
+
 # Annule les adoptions pas encore installées : flake.lock revient à sa
 # version committée (les entrées réapparaissent comme nouvelles versions en
 # ligne). Rien à faire si flake.lock n'est pas modifié.
@@ -1716,23 +1851,10 @@ cmd_unadopt() { # [ENTRÉE] : une seule entrée, sinon toutes
   # Une entrée : ses nœuds (elle et ce qu'elle entraîne) repris de la
   # version committée. Refus si l'un d'eux sert aussi, dans une autre
   # version, à une autre entrée (le reprendre changerait celle-ci).
-  local name="$1" old new
+  local name="$1" old
   [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || die "nom d'entrée invalide : $name"
   old=$(git show HEAD:./flake.lock) || die "flake.lock committé introuvable"
-  new=$(jq --argjson A "$old" --arg name "$name" '
-    def reach($l; $k): [$k] + ([$l.nodes[$k].inputs // {} | .[] | select(type == "string")] | map(reach($l; .)) | add // []);
-    ($A.nodes.root.inputs[$name]) as $ak
-    | if $ak == null or (.nodes.root.inputs[$name] | type) != "string" then error("entrée absente de la version committée : " + $name) else . end
-    | (reach($A; $ak) | unique) as $keep
-    | . as $B
-    | ([$B.nodes.root.inputs | to_entries[] | select(.key != $name and (.value | type) == "string") | .value as $v | reach($B; $v)] | add // [] | unique) as $used
-    | if any($keep[]; . as $k | ($used | index($k)) != null and $B.nodes[$k] != $A.nodes[$k])
-      then error("annulation de cette seule entrée impossible (nœuds partagés) : annuler toutes les adoptions")
-      else reduce $keep[] as $k (.; .nodes[$k] = $A.nodes[$k]) | .nodes.root.inputs[$name] = $ak end' flake.lock) ||
-    die "annulation impossible pour $name"
-  printf '%s\n' "$new" >flake.lock
-  # Nœuds devenus inutiles retirés, le reste inchangé.
-  nix flake lock >/dev/null 2>&1 || true
+  lock_restore_input "$name" "$old" || die "annulation impossible pour $name"
   echo "Adoption de $name annulée."
 }
 
@@ -1772,7 +1894,7 @@ cmd_journal() {
 
 # Dans un terminal ouvert par un clic : mise à jour suivie, puis attente.
 cmd_terminal_update() {
-  "$NAME" || echo "La mise à jour a échoué."
+  "$NAME" install || echo "La mise à jour a échoué."
   echo
   read -r -p "Entrée pour fermer. " _ || true
 }
@@ -1823,6 +1945,7 @@ case "$cmd" in
   start-prebuild) cmd_start_prebuild "$@" ;;
   stop-prebuild) cmd_stop_prebuild ;;
   unadopt) cmd_unadopt "$@" ;;
+  rollback-input) cmd_rollback_input "$@" ;;
   git-add) cmd_git_add "$@" ;;
   slow) cmd_slow ;;
   pause-prebuild) cmd_pause_prebuild ;;

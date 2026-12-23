@@ -4,10 +4,10 @@
   (niri / Noctalia) et repérer les couleurs ou opacités fixées en dur qui
   passeraient mal sur fond sombre.
 - **Échange sur l'architecture** : prendre un moment pour expliquer la
-  séparation entre le moteur (`engine/`, commande `update`, services) et
+  séparation entre le moteur (`engine/`, commande, services) et
   l'interface (`ui/`) : qui fait quoi, quels fichiers d'état les relient.
 - **Ligne de commande** : voir comment utiliser l'application entièrement en
-  ligne de commande (ce que `update` couvre déjà, ce qui manque).
+  ligne de commande (ce que la commande couvre déjà, ce qui manque).
 - **Actions faites hors de l'application** : exploiter les journaux de Nix
   (générations, `nixos-rebuild`, `home-manager switch`) et de Flatpak quand ces
   commandes sont lancées à la main, pour que l'interface et le journal en

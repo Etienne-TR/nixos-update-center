@@ -346,7 +346,7 @@ ColumnLayout {
                     const it = history.pick;
                     history.close();
                     if (it.kind === "flatpak") backend.startFlatpakUpdate(["--commit", it.commit, it.ref]);
-                    else backend.startUpdate([it.kind === "system" ? "--rollback-system" : "--rollback-home", String(it.number)]);
+                    else it.kind === "system" ? backend.rollbackSystem(it.number) : backend.rollbackHome(it.number);
                 }
             }
         }

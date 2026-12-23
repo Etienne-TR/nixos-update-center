@@ -24,7 +24,7 @@ in
     lib.mkMerge [
       {
         # Nouveautés de cette génération, comparées par le moteur à chaque
-        # switch (`${meta.command} --news`).
+        # switch (`${name} news`).
         xdg.dataFile."${name}/hm-news.json".source = config.news.json.output;
         # Pas de message « N unread and relevant news items » à chaque switch.
         news.display = "silent";
@@ -44,7 +44,7 @@ in
           Service = {
             ExecStart = "${lib.getExe ui} --hidden";
             Restart = "on-failure";
-            # update, notify-send, systemctl : PATH de la session.
+            # La commande, notify-send, systemctl : PATH de la session.
             Environment = [
               "PATH=/etc/profiles/per-user/${config.home.username}/bin:${config.home.homeDirectory}/.nix-profile/bin:/run/wrappers/bin:/run/current-system/sw/bin"
             ];

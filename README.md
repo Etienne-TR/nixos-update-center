@@ -3,15 +3,14 @@
 Centre de mises à jour pour une machine NixOS configurée par un flake, avec
 Home Manager autonome et Flatpak (installation user).
 
-- **`update`** : met à jour le système (nixos-rebuild switch), Home Manager
-  et les Flatpaks, et éventuellement le flake (`update --help`). La mise à
-  jour tourne dans l'unité utilisateur `nixos-update-center-run` : fermer le
-  terminal ne l'arrête pas (`update --follow`, `update --stop`).
+- **Ligne de commande** : `nixos-update-center` met à jour le système
+  (nixos-rebuild switch), Home Manager et les Flatpaks, et éventuellement le
+  flake (voir plus bas).
 - **Préparation en arrière-plan** : service système
   `nixos-update-center-prebuild`, qui construit sans rien activer les
   nouvelles générations système et Home Manager en priorité minimale
   (SCHED_IDLE, nice 19, E/S idle) et télécharge les Flatpaks sans les
-  déployer. `update` l'arrête et reprend à pleine vitesse ; ce qui est déjà
+  déployer. Une mise à jour l'arrête et reprend à pleine vitesse ; ce qui est déjà
   construit sert tel quel. Reprise au démarrage tant que le travail n'est
   pas fini.
 - **Routine** (le mercredi par défaut) : `nix flake update` avec commit de
@@ -68,13 +67,22 @@ imports = [ inputs.nixos-update-center.homeManagerModules.default ];
 services.nixos-update-center.enable = true;
 ```
 
-### Cohabitation avec une ancienne installation
+## Ligne de commande
 
-Pendant une migration, `command.enable = false` n'installe ni `update` ni
-`hm-nouveautes` (la commande reste disponible sous le nom
-`nixos-update-center`) et `schedule = null` ne crée pas de routine : l'ancien
-`update` et l'ancienne routine continuent seuls, l'interface et la commande
-`nixos-update-center` s'utilisent à côté.
+```
+nixos-update-center install            # système, Home Manager et Flatpaks
+nixos-update-center install config     # système et Home Manager
+nixos-update-center install flake all  # nix flake update puis tout
+nixos-update-center status [--json]    # exécution en cours, ce qui attend
+nixos-update-center check              # chercher les mises à jour
+nixos-update-center follow | stop
+nixos-update-center rollback system 42
+nixos-update-center help [commande]
+```
+
+La mise à jour tourne dans l'unité utilisateur `nixos-update-center-run` :
+fermer le terminal ne l'arrête pas. `hm-nouveautes` est un raccourci de
+`nixos-update-center news`.
 
 ## Extras (désactivés par défaut)
 

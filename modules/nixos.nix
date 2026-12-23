@@ -45,7 +45,7 @@ let
     };
   };
 
-  # Commandes de la session (update, home-manager) cherchées dans son PATH.
+  # Commandes de la session (nixos-update-center, home-manager) cherchées dans son PATH.
   userPath = [
     "/etc/profiles/per-user/${cfg.user}"
     "${userHome}/.nix-profile"
@@ -55,23 +55,13 @@ let
 in
 {
   options.services.${name} = {
-    enable = lib.mkEnableOption "le centre de mises à jour (commande `${meta.command}`, préparation en arrière-plan, routine hebdomadaire)";
+    enable = lib.mkEnableOption "le centre de mises à jour (commande `${name}`, préparation en arrière-plan, routine hebdomadaire)";
 
     package = lib.mkOption {
       type = lib.types.package;
       default = engine;
       readOnly = true;
       description = "Paquet du moteur.";
-    };
-
-    command.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = ''
-        Installer la commande `${meta.command}` (alias de `${name}`) et
-        `hm-nouveautes`. false pour cohabiter avec une ancienne commande du
-        même nom pendant une migration : `${name}` reste disponible.
-      '';
     };
 
     paths = {
@@ -204,7 +194,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ engine ] ++ lib.optional cfg.command.enable engine.commands;
+    environment.systemPackages = [
+      engine
+      engine.news
+    ];
     environment.etc."${name}/config.json".text = builtins.toJSON configFile;
 
     # Actions root sans mot de passe : switch, retour arrière, nettoyage,
@@ -221,7 +214,7 @@ in
       }
     ];
 
-    # Démarrer et arrêter la préparation sans mot de passe (routine, update,
+    # Démarrer et arrêter la préparation sans mot de passe (routine, mise à jour,
     # interface).
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
