@@ -300,9 +300,9 @@ ApplicationWindow {
     // pas) : un bandeau pour Nix (mise à jour, préparation, recherche), un
     // pour les Flatpaks, qui peuvent tourner en même temps. Pas dans l'onglet
     // Journal, qui en montre le détail.
-    // Bandeau d'une action en cours : une ligne (état, avancement, boutons
-    // selon l'action) ; un clic la déplie vers le haut avec son terminal en
-    // direct, sans quitter l'onglet.
+    // Bandeau d'une action en cours : titre et dernière ligne du terminal,
+    // avancement, boutons selon l'action ; un clic le déplie vers le haut
+    // avec son terminal en direct, sans quitter l'onglet.
     property string expandedStrip: ""
     component StatusStrip: ToolBar {
         id: strip
@@ -331,14 +331,14 @@ ApplicationWindow {
         rightPadding: window.margin + Kirigami.Units.largeSpacing
         topPadding: Kirigami.Units.smallSpacing * 1.5
         bottomPadding: Kirigami.Units.smallSpacing * 1.5
-        // Terminal de l'action, relu chaque seconde quand le bandeau est
-        // déplié.
+        // Terminal de l'action, relu chaque seconde.
         property string log: ""
-        // Dernière ligne non vide du terminal, affichée à droite du titre.
+        // Dernière ligne non vide du terminal, affichée sous le titre.
         readonly property string lastLine: {
             const lines = log.split("\n");
             for (let i = lines.length - 1; i >= 0; i--)
-                if (lines[i].trim().length) return lines[i].trim();
+                // Retour chariot (compteur réécrit sur place) : le dernier état.
+                if (lines[i].trim().length) return lines[i].trim().split("\r").pop();
             return "";
         }
         function readLog() {
@@ -351,7 +351,7 @@ ApplicationWindow {
             }
         }
         Timer {
-            interval: strip.expanded ? 1000 : 2000
+            interval: 1000
             repeat: true
             triggeredOnStart: true
             running: window.visible
@@ -362,38 +362,48 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.largeSpacing
-                BusyIndicator {
-                    opacity: strip.busy ? 1 : 0
-                    running: strip.visible && strip.busy
-                    implicitHeight: Kirigami.Units.iconSizes.small
-                    implicitWidth: implicitHeight
-                }
-                // Le texte : clic pour déplier ou replier.
-                Label {
-                    Layout.fillWidth: strip.expanded || strip.lastLine === ""
-                    Layout.maximumWidth: strip.expanded ? -1 : parent.width * 0.6
-                    elide: Text.ElideRight
-                    text: strip.text
+                // Tout ce qui est à gauche des icônes : un clic déplie ou
+                // replie le terminal.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: Kirigami.Units.largeSpacing
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: window.expandedStrip = strip.expanded ? "" : strip.taskId }
-                }
-                // Dernière ligne du terminal, comme l'infobulle de l'icône
-                // de la zone de notification.
-                Label {
-                    visible: !strip.expanded && strip.lastLine !== ""
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    opacity: 0.65
-                    text: strip.lastLine
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: window.expandedStrip = strip.taskId }
-                }
-                ProgressBar {
-                    visible: strip.showProgress
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 8
-                    from: 0; to: 1
-                    indeterminate: strip.progress < 0
-                    value: Math.max(0, strip.progress)
+                    BusyIndicator {
+                        opacity: strip.busy ? 1 : 0
+                        running: strip.visible && strip.busy
+                        implicitHeight: Kirigami.Units.iconSizes.small
+                        implicitWidth: implicitHeight
+                    }
+                    // Titre (l'action) et, dessous, la dernière ligne de son
+                    // terminal.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            text: strip.text
+                        }
+                        // Masquée quand le terminal entier est affiché.
+                        Label {
+                            visible: !strip.expanded && strip.lastLine !== ""
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            font: Kirigami.Theme.smallFont
+                            textFormat: Text.PlainText
+                            opacity: 0.65
+                            text: strip.lastLine
+                        }
+                    }
+                    ProgressBar {
+                        visible: strip.showProgress
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 8
+                        from: 0; to: 1
+                        indeterminate: strip.progress < 0
+                        value: Math.max(0, strip.progress)
+                    }
                 }
                 // Actions selon le type.
                 // Bascule de vitesse : grisée en priorité minimale, en couleur
