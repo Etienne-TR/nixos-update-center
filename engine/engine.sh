@@ -959,7 +959,7 @@ ci_status() { # propriétaire, dépôt, commit, cache
 # null : pas de paquet principal ou pas de réponse. Le chemin de sortie est
 # gardé en cache (un commit ne change pas), le résultat "cached" aussi ;
 # "missing" est revérifié à chaque fois (une requête HEAD par cache), puisque
-# le workflow du dépôt finit par envoyer le binaire.
+# le binaire peut arriver plus tard sur un cache.
 substitutable() { # référence de flake, système, cache
   local r="$1" key out v c hash
   key="o:$r"
