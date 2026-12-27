@@ -1,5 +1,6 @@
 # @name@-root : les seules actions root du centre de mises à jour, lancées
-# par sudo sans mot de passe (règle posée par le module NixOS). Tout vient
+# par sudo sans mot de passe ou, pour switch-to et switch-generation en mode
+# « password », par pkexec (cf. modules/nixos.nix). Tout vient
 # de /etc/@name@/config.json ; en argument, seulement un numéro de
 # génération ou le chemin d'une génération système déjà construite.
 #   switch-to CHEMIN      active une génération système déjà construite
@@ -15,6 +16,8 @@ cfg() { jq -r "$1 // empty" "$CONFIG"; }
 # Activation dans sa propre unité, comme nixos-rebuild : elle va au bout
 # même si la mise à jour qui l'a demandée est arrêtée.
 activate() {
+  # pkexec vide l'environnement.
+  export LOCALE_ARCHIVE="${LOCALE_ARCHIVE:-/run/current-system/sw/lib/locale/locale-archive}"
   exec /run/current-system/sw/bin/systemd-run --collect --no-ask-password --pipe --quiet \
     --service-type=exec --unit=nixos-rebuild-switch-to-configuration --wait \
     -E LOCALE_ARCHIVE -E NIXOS_INSTALL_BOOTLOADER= \

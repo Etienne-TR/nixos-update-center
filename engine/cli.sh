@@ -52,6 +52,10 @@ Cibles (sans cible ni --input : all) :
                  autre est déjà en cours
   --here         lancer dans ce terminal, sans unité systemd
 
+L'installation du système demande un mot de passe (fenêtre de la session),
+sauf réglage contraire du module NixOS. Sans session graphique (SSH) :
+--here, le mot de passe est alors demandé dans le terminal.
+
 La mise à jour tourne dans l'unité utilisateur @name@-run : fermer le
 terminal ou Ctrl+C ne l'arrête pas. Chaque cible est lancée même si une
 précédente a échoué. Ensuite : push des commits automatiques si tous les

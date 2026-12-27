@@ -74,6 +74,7 @@ hmconf=$(cfg .homeConfiguration)
 user=$(cfg .user)
 pending_file=$(cfg .pendingFile)
 root_helper=$(cfg .rootHelper)
+authorization=$(cfg .authorization)
 prebuild_unit="$NAME-prebuild.service"
 
 
@@ -324,6 +325,25 @@ packages_diff() { # génération active, génération construite
     jq -R 'split("\t") | {kind: .[0], name: .[1], change: (.[2] | gsub(" -> "; " → "))}' | jq -s .
 }
 
+# Activation d'une génération système par l'aide root. Mode « password » :
+# pkexec, donc mot de passe demandé par l'agent polkit de la session (ou dans
+# le terminal avec --here) ; code 77 si l'autorisation n'est pas donnée.
+switch_root() { # sous-commande, argument
+  if [ "$authorization" != password ]; then
+    sudo "$root_helper" "$@"
+    return
+  fi
+  local rc=0
+  echo "Autorisation demandée (mot de passe)…"
+  step "$run_step · mot de passe demandé"
+  /run/wrappers/bin/pkexec "$root_helper" "$@" || rc=$?
+  # 126 : demande annulée ; 127 : refusée ou impossible à demander.
+  [ "$rc" -ne 126 ] && [ "$rc" -ne 127 ] && return "$rc"
+  echo "Autorisation non donnée : le système n'est pas modifié."
+  echo "Sans fenêtre de mot de passe (SSH) : relancer avec --here."
+  return 77
+}
+
 # Au moins un switch fait (nettoyage des générations ensuite).
 switched=""
 
@@ -387,12 +407,20 @@ part_system() {
     "$flake#nixosConfigurations.$host.config.system.build.toplevel") || return 1
   step "Activation du système"
   echo "Activation de $sys…"
-  sudo "$root_helper" switch-to "$sys" || rc=1
+  switch_root switch-to "$sys" || rc=$?
+  if [ "$rc" -eq 77 ]; then
+    # Racine du ramasse-miettes : le nettoyage (après un autre switch réussi)
+    # ne doit pas effacer ce qui vient d'être construit.
+    nix-store --add-root "$state/ready-system" --realise "$sys" >/dev/null || true
+    notes+=("Système : pas installé (autorisation non donnée), construction gardée")
+    return 1
+  fi
   switched=1
   # Le switch, même raté, peut avoir redémarré NetworkManager et
   # systemd-resolved : retour du réseau et du DNS avant la suite.
   wait_network
   if [ "$rc" -eq 0 ]; then
+    rm -f "$state/ready-system"
     record_installed system
   fi
   return "$rc"
@@ -568,7 +596,10 @@ cmd_flatpak_update() { # [--download | --commit C] [REF…] : seulement ces appl
 
 rollback_system_gen="" rollback_home_gen=""
 part_rollback_system() {
-  sudo "$root_helper" switch-generation "$rollback_system_gen" || return 1
+  local rc=0
+  switch_root switch-generation "$rollback_system_gen" || rc=$?
+  [ "$rc" -ne 77 ] || notes+=("Système : retour arrière non fait (autorisation non donnée)")
+  [ "$rc" -eq 0 ] || return 1
   wait_network
 }
 

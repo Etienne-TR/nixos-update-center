@@ -2,6 +2,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -11,6 +12,34 @@ let
   engine = pkgs.callPackage ../engine/package.nix { inherit meta; };
   root = "${engine.root}/bin/${name}-root";
   userHome = config.users.users.${cfg.user}.home;
+
+  # Actions polkit du mode « password » : une par sous-commande de l'aide root
+  # qui change le système (reconnue à son chemin et à son premier argument).
+  polkitActions = pkgs.writeTextDir "share/polkit-1/actions/org.${name}.policy" ''
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+      "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+    <policyconfig>
+    ${lib.concatStrings (
+      lib.mapAttrsToList (command: message: ''
+        <action id="org.${name}.${command}">
+          <description>${message}</description>
+          <message>${message}</message>
+          <icon_name>system-software-update</icon_name>
+          <defaults>
+            <allow_any>auth_admin</allow_any>
+            <allow_inactive>auth_admin</allow_inactive>
+            <allow_active>auth_admin</allow_active>
+          </defaults>
+          <annotate key="org.freedesktop.policykit.exec.path">${root}</annotate>
+          <annotate key="org.freedesktop.policykit.exec.argv1">${command}</annotate>
+        </action>
+      '') {
+        switch-to = "Installer la nouvelle configuration système";
+        switch-generation = "Revenir à une génération précédente du système";
+      }
+    )}</policyconfig>
+  '';
 
   configFile = {
     inherit name;
@@ -22,6 +51,7 @@ let
       flatpak
       push
       terminal
+      authorization
       ;
     inherit userHome;
     clean = { inherit (cfg.clean) enable keep keepSince; };
@@ -56,6 +86,22 @@ in
 {
   options.services.${name} = {
     enable = lib.mkEnableOption "le centre de mises à jour (commande `${name}`, préparation en arrière-plan, routine hebdomadaire)";
+
+    authorization = lib.mkOption {
+      type = lib.types.enum [
+        "password"
+        "nopasswd"
+      ];
+      default = "password";
+      description = ''
+        Autorisation demandée pour installer une configuration système ou
+        revenir à une génération précédente. « password » : mot de passe
+        d'administrateur, demandé par polkit (il faut un agent polkit dans la
+        session graphique ; sans elle, lancer la mise à jour avec --here).
+        « nopasswd » : aucune demande (règle sudo sans mot de passe) ; tout
+        programme lancé par l'utilisateur peut alors devenir root.
+      '';
+    };
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -197,35 +243,55 @@ in
     environment.systemPackages = [
       engine
       engine.news
-    ];
+    ]
+    ++ lib.optional (cfg.authorization == "password") polkitActions;
     environment.etc."${name}/config.json".text = builtins.toJSON configFile;
 
-    # Actions root sans mot de passe : switch, retour arrière, nettoyage,
-    # pleine vitesse de la préparation (tout est lu dans config.json).
+    # Actions root sans mot de passe (tout est lu dans config.json) : en mode
+    # « password », seulement le nettoyage et le pilotage de la préparation ;
+    # le switch et le retour arrière passent alors par pkexec.
     security.sudo.extraRules = [
       {
         users = [ cfg.user ];
-        commands = [
-          {
-            command = root;
-            options = [ "NOPASSWD" ];
-          }
-        ];
+        commands =
+          map
+            (command: {
+              inherit command;
+              options = [ "NOPASSWD" ];
+            })
+            (
+              if cfg.authorization == "nopasswd" then
+                [ root ]
+              else
+                map (sub: "${root} ${sub}") [
+                  "clean"
+                  "boost"
+                  "slow"
+                  "pause"
+                  "resume"
+                ]
+            );
       }
     ];
-
-    # Démarrer et arrêter la préparation sans mot de passe (routine, mise à jour,
-    # interface).
-    security.polkit.extraConfig = ''
-      polkit.addRule(function(action, subject) {
-        if (action.id == "org.freedesktop.systemd1.manage-units" &&
-            action.lookup("unit") == "${name}-prebuild.service" &&
-            subject.user == "${cfg.user}" &&
-            (action.lookup("verb") == "start" || action.lookup("verb") == "stop")) {
-          return polkit.Result.YES;
-        }
-      });
-    '';
+    security.polkit = {
+      enable = true;
+      # Démarrer et arrêter la préparation sans mot de passe (routine, mise à
+      # jour, interface).
+      extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == "${name}-prebuild.service" &&
+              subject.user == "${cfg.user}" &&
+              (action.lookup("verb") == "start" || action.lookup("verb") == "stop")) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+    }
+    # nixpkgs récent : pkexec n'est plus setuid sans cette option.
+    // lib.optionalAttrs (options.security.polkit ? enablePkexecWrapper) {
+      enablePkexecWrapper = lib.mkIf (cfg.authorization == "password") true;
+    };
 
     # Préparation en arrière-plan. Exécutée par root sur le store local
     # (NIX_REMOTE=local), et non par nix-daemon : les constructions sont des

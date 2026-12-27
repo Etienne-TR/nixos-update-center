@@ -60,12 +60,25 @@ services.nixos-update-center = {
   schedule = "Wed 03:00:00";   # null : pas de routine
   flatpak = true;
   clean = { enable = true; keep = 3; keepSince = "7d"; };
+  authorization = "password"; # ou "nopasswd"
 };
 
 # configuration Home Manager
 imports = [ inputs.nixos-update-center.homeManagerModules.default ];
 services.nixos-update-center.enable = true;
 ```
+
+## Autorisation
+
+Installer une configuration système (ou revenir à une génération précédente)
+demande par défaut un mot de passe d'administrateur, par polkit : il faut un
+agent polkit dans la session graphique. Sans session graphique (SSH) :
+`nixos-update-center install system --here`. Si le mot de passe n'est pas
+donné, rien n'est activé et la construction est gardée.
+
+`authorization = "nopasswd"` supprime la demande (règle sudo). Tout programme
+lancé par l'utilisateur peut alors devenir root, puisqu'il suffit de
+construire une génération système et de la faire activer.
 
 ## Ligne de commande
 
@@ -100,8 +113,9 @@ Un extra ne bloque jamais la mise à jour.
 
 `nixos-update-center-engine run | prebuild | pending | generations | weekly |
 news | boost | start-prebuild | stop-prebuild | open-update | open-journal`. Les actions root passent par
-`nixos-update-center-root` (sudo sans mot de passe, arguments limités, tout
-le reste lu dans `/etc/nixos-update-center/config.json`).
+`nixos-update-center-root` (arguments limités, tout le reste lu dans
+`/etc/nixos-update-center/config.json`) : sudo sans mot de passe pour le
+nettoyage et la préparation, pkexec pour activer un système.
 
 ## Développer l'interface
 
