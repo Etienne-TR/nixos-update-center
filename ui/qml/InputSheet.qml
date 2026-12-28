@@ -5,7 +5,7 @@ import org.kde.kirigami as Kirigami
 
 // Fiche d'une entrée du flake : ce qui change (version, retard), l'état des
 // workflows et du binaire, les derniers commits, puis les actions. Fermée par
-// ✕, Échap ou un clic à côté.
+// « Fermer », Échap ou un clic à côté.
 Dialog {
     id: sheet
     // Instantané de la carte cliquée (elle est recréée à chaque recherche) :
@@ -44,10 +44,6 @@ Dialog {
                 elide: Text.ElideRight
                 opacity: 0.7
                 text: sheet.entry.name || ""
-            }
-            IconAction {
-                iconName: "window-close-symbolic"
-                onClicked: sheet.close()
             }
         }
         Label {
@@ -151,6 +147,11 @@ Dialog {
                 onClicked: sheet.act(sheet.entry.rollback)
             }
             Item { Layout.fillWidth: true }
+            // Comme les autres fiches : « Fermer » avant les actions.
+            FlatButton {
+                text: "Fermer"
+                onClicked: sheet.close()
+            }
             FlatButton {
                 visible: sheet.entry.adopted === true
                 text: "Annuler l'adoption"
