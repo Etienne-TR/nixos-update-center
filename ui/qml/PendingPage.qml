@@ -671,7 +671,11 @@ Item {
                                  m.size ? "Téléchargement : " + m.size : "",
                                  "Identifiant : " + m.id + " (" + m.branch + ")"].filter(x => x).join("\n"),
                                 [{ text: "Installer cette mise à jour", icon: "media-playback-start-symbolic", main: true, enabled: !fpCard.busy && !!m.ref,
-                                   run: () => backend.startFlatpakUpdate([m.ref]) }]);
+                                   run: () => backend.startFlatpakUpdate([m.ref]) }],
+                                { text: "Supprimer", enabled: !fpCard.busy && !!m.ref,
+                                  run: () => window.ask("Supprimer " + m.name + " ?",
+                                      "L'application sera désinstallée. Ses données restent sur le disque.",
+                                      () => backend.startFlatpakUpdate(["--uninstall", m.ref]), "Supprimer") });
                         }
                         Label { text: fpRow.modelData.name }
                         Label {

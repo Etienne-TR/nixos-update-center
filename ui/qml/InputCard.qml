@@ -39,6 +39,25 @@ Item {
     readonly property color stateColor: updatable ? Kirigami.Theme.neutralTextColor
                                                   : Kirigami.Theme.positiveTextColor
     readonly property bool current: !updatable && !adopted
+    // Construction de cette entrée en cours ici (préparation ou mise à jour),
+    // d'après le nom des paquets en cours (« nom-version », ou « nom_version »
+    // pour l'archive téléchargée).
+    readonly property bool building: {
+        const n = input.name;
+        const named = b => (b.name || "") === n || (b.name || "").startsWith(n + "-")
+                           || (b.name || "").startsWith(n + "_");
+        return [].concat((backend.prebuild || {}).building || [], (backend.build || {}).building || []).some(named);
+    }
+    // Adoptée et préparée : la préparation a construit exactement la
+    // génération de la configuration actuelle, ce paquet compris, même sans
+    // aucun cache (input.binary ne le voit pas : il cherche le paquet
+    // construit avec le nixpkgs de l'entrée, pas avec celui de la config).
+    readonly property bool prepared: {
+        const a = (backend.pending || {}).apply || {};
+        return adopted && !updatable && (a.system || {}).built === true && (a.home || {}).built === true;
+    }
+    // La préparation peut finir pendant que la fiche est ouverte.
+    onPreparedChanged: if (window.openEntry === input.name) Qt.callLater(row.clicked)
     signal clicked()
     // Les cartes sont recréées quand les données changent : la fiche ouverte
     // sur cette entrée en reprend les nouvelles.
@@ -82,10 +101,6 @@ Item {
         // Binaire : son état seul. Cache : son nom seul (celui qui a la
         // version à adopter, à défaut celui qui sert l'entrée).
         const host = u => (u || "").replace(/^[a-z]+:\/\//, "").replace(/[\/?].*$/, "");
-        // Construction de cette entrée en cours ici (préparation ou mise à jour),
-        // d'après le nom des paquets en cours.
-        const named = b => (b.name || "") === i.name || (b.name || "").startsWith(i.name + "-");
-        const here = [].concat((backend.prebuild || {}).building || [], (backend.build || {}).building || []).some(named);
         // « état · endroit » (cette machine, par son nom, ou le cache) ;
         // installé va de soi sur la machine.
         const binary = { label: "Binaire", color: plain, text: "—" };
@@ -93,7 +108,8 @@ Item {
         const packaged = row.current ? row.base.package !== false : !!i.binary;
         if (!packaged) binary.text = "—";
         else if (row.current) binary.text = "installé";
-        else if (here) Object.assign(binary, { text: "en construction · " + backend.host, color: busy });
+        else if (row.building) Object.assign(binary, { text: "en construction · " + backend.host, color: busy });
+        else if (row.prepared) Object.assign(binary, { text: "prêt · " + backend.host, color: good });
         else if (i.binary === "cached")
             Object.assign(binary, { text: "prêt · " + (i.local === true ? backend.host : "cache"), color: good });
         else if (i.binary === "missing") binary.text = "à construire · " + backend.host;
@@ -112,10 +128,12 @@ Item {
             updatable: row.updatable, adopted: row.adopted,
             // Retour à la révision précédente de flake.lock (à installer,
             // comme une adoption).
-            rollback: !row.github ? null : () => window.ask("Révision précédente de " + i.name,
-                "flake.lock reprend, pour cette entrée, sa révision précédente (celle d'avant la dernière mise à jour committée). "
-                + "Reste à l'installer, comme une adoption ; « Annuler l'adoption » l'annule.",
-                () => backend.rollbackInput(i.name), "Revenir en arrière") });
+            rollback: !row.github ? null : install => window.ask("Révision précédente de " + i.name,
+                "flake.lock reprend, pour cette entrée, sa révision précédente (celle d'avant la version installée). "
+                + (install ? "Le système et Home Manager sont ensuite basculés, avec tout ce qui attend déjà d'être installé."
+                           : "Reste à l'installer, comme une adoption ; « Annuler l'adoption » l'annule."),
+                () => backend.rollbackInput(i.name, install),
+                install ? "Revenir et installer" : "Revenir sans installer") });
     }
 
     Rectangle {
@@ -146,6 +164,12 @@ Item {
                 tinted: true
                 tint: Kirigami.Theme.positiveTextColor
             }
+            Tag {
+                visible: row.building
+                text: "construction en cours"
+                tinted: true
+                tint: Kirigami.Theme.neutralTextColor
+            }
             // Workflow échoué (dernière exécution de chaque workflow sur la
             // branche principale du dépôt).
             Tag {
@@ -175,19 +199,23 @@ Item {
                 ToolTip.visible: unknownHover.hovered
                 ToolTip.text: "Statut des workflows indisponible (réseau ou limite de l'API GitHub)"
             }
+            // Adoptée : « binaire prêt » une fois préparée sur la machine.
             // Pour une version en ligne : le binaire est-il déjà téléchargeable d'un
-            // cache (« build prêt ») ? Sinon, seule une entrée qu'un cache sert
+            // cache (« binaire prêt ») ? Sinon, seule une entrée qu'un cache sert
             // d'habitude est signalée (« pas encore en cache ») : attendre évite de
             // compiler. Sans cache, rien à attendre, donc pas d'étiquette.
             Tag {
-                visible: row.updatable && (row.input.binary === "cached"
-                                           || (row.input.binary === "missing" && row.input.hasCache === true))
-                text: row.input.binary === "cached" ? "build prêt" : "pas encore en cache"
-                tinted: row.input.binary === "cached"
+                readonly property bool ready: row.prepared || row.input.binary === "cached"
+                visible: row.prepared || (row.updatable && (row.input.binary === "cached"
+                         || (row.input.binary === "missing" && row.input.hasCache === true)))
+                text: ready ? "binaire prêt" : "pas encore en cache"
+                tinted: ready
                 tint: Kirigami.Theme.positiveTextColor
                 HoverHandler { id: binaryHover }
                 ToolTip.visible: binaryHover.hovered
-                ToolTip.text: row.input.binary === "cached"
+                ToolTip.text: row.prepared
+                    ? "Déjà construit sur cette machine : reste à installer"
+                    : row.input.binary === "cached"
                     ? "Le binaire est téléchargeable depuis un cache : pas de compilation"
                     : "Un cache sert d'habitude cette entrée, pas encore cette version : l'adopter maintenant la compilerait ici"
             }

@@ -162,6 +162,8 @@ ApplicationWindow {
         id: info
         property alias message: infoText.text
         property var actions: []
+        // Action à part (suppression), tout à gauche.
+        property var aside: null
         // Position verticale fixe (haut à hauteur constante), quelle que
         // soit la hauteur du contenu : la fenêtre ne saute pas d'une fiche
         // à l'autre.
@@ -185,7 +187,15 @@ ApplicationWindow {
         }
         footer: RowLayout {
             spacing: Kirigami.Units.smallSpacing
-            Item { Layout.fillWidth: true; Layout.leftMargin: Kirigami.Units.largeSpacing * 2 }
+            FlatButton {
+                visible: info.aside !== null
+                Layout.leftMargin: Kirigami.Units.largeSpacing * 2
+                Layout.bottomMargin: Kirigami.Units.largeSpacing * 2
+                text: info.aside ? info.aside.text : ""
+                enabled: info.aside !== null && info.aside.enabled !== false
+                onClicked: { const a = info.aside; info.close(); a.run(); }
+            }
+            Item { Layout.fillWidth: true; Layout.leftMargin: info.aside ? 0 : Kirigami.Units.largeSpacing * 2 }
             // « Fermer » d'abord, les actions ensuite, la principale (la
             // dernière) tout à droite.
             FlatButton {
@@ -214,10 +224,11 @@ ApplicationWindow {
     InputSheet { id: inputSheet }
     function showInput(entry) { inputSheet.show(entry); }
     readonly property string openEntry: inputSheet.visible ? inputSheet.entry.name : ""
-    function showInfo(title, message, actions) {
+    function showInfo(title, message, actions, aside) {
         info.title = title;
         info.message = message;
         info.actions = actions || [];
+        info.aside = aside || null;
         info.open();
     }
 
@@ -327,8 +338,18 @@ ApplicationWindow {
         // comme la barre d'onglets.
         // Fond à plat, légèrement teinté de la couleur d'accent : une action
         // en cours (sans trait).
+        // Avancement : un trait au bas du bandeau, pour laisser toute la
+        // largeur au titre.
         background: Rectangle {
             color: Qt.alpha(Kirigami.Theme.highlightColor, 0.10)
+            Rectangle {
+                visible: strip.showProgress && strip.progress >= 0
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                width: parent.width * Math.max(0, Math.min(1, strip.progress))
+                height: Math.round(Kirigami.Units.smallSpacing / 2)
+                color: Kirigami.Theme.highlightColor
+            }
         }
         leftPadding: window.margin + Kirigami.Units.largeSpacing
         rightPadding: window.margin + Kirigami.Units.largeSpacing
@@ -399,13 +420,6 @@ ApplicationWindow {
                             opacity: 0.65
                             text: strip.lastLine
                         }
-                    }
-                    ProgressBar {
-                        visible: strip.showProgress
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 8
-                        from: 0; to: 1
-                        indeterminate: strip.progress < 0
-                        value: Math.max(0, strip.progress)
                     }
                 }
                 // Actions selon le type.
@@ -492,6 +506,7 @@ ApplicationWindow {
             const apps = one ? one[1].split(", ").map(window.flatpakName).join(", ") : "Flatpaks";
             // Version antérieure choisie dans l'historique de l'application.
             const older = /^Version antérieure ?(.*?) \(/.exec(label || "");
+            if (/^Désinstallation \(/.test(label || "")) return "Désinstallation · " + apps;
             return older ? "Retour arrière · " + apps + (older[1] ? " (version " + older[1] + ")" : "")
                          : "Installation · " + apps;
         }

@@ -10,7 +10,7 @@ Dialog {
     id: sheet
     // Instantané de la carte cliquée (elle est recréée à chaque recherche) :
     // { name, headline, subline, facts: [{label, text, color, url, link, launch}],
-    //   changes, updatable, adopted, rollback (null hors GitHub) }.
+    //   changes, updatable, adopted, rollback(install) (null hors GitHub) }.
     property var entry: ({})
     function show(e) { entry = e; open(); }
     function act(run) { close(); run(); }
@@ -115,37 +115,34 @@ Dialog {
                     Item { Layout.fillWidth: true }
                 }
             }
-            // Actions sur le workflow (des boutons : elles agissent, les liens
+            // Actualiser, et lancer le workflow (des boutons : elles agissent, les liens
             // ouvrent une page).
             RowLayout {
                 id: workflow
                 readonly property var fact: (sheet.entry.facts || []).find(f => !!f.refresh) || null
-                visible: fact !== null
                 // Sous la valeur de la dernière ligne (le workflow).
                 Layout.row: (sheet.entry.facts || []).length
                 Layout.column: 1
                 Layout.topMargin: Kirigami.Units.smallSpacing
                 spacing: Kirigami.Units.smallSpacing
                 FlatButton {
+                    // Nouvelle version de cette entrée, et ses workflows.
                     text: "Actualiser"
-                    onClicked: { backend.refreshWorkflow(workflow.fact.refresh); }
+                    enabled: !!sheet.entry.name && backend.refreshing.indexOf(sheet.entry.name) < 0
+                    onClicked: backend.refreshInput(sheet.entry.name)
                 }
                 FlatButton {
-                    visible: !!(workflow.fact && workflow.fact.launch)
                     text: "Relancer"
+                    enabled: !!(workflow.fact && workflow.fact.launch)
                     onClicked: { backend.runWorkflow(...workflow.fact.launch); }
                 }
             }
         }
+        // Les mêmes boutons dans toutes les fiches : une action indisponible
+        // est grisée, jamais retirée ni remplacée.
         RowLayout {
             Layout.topMargin: Kirigami.Units.largeSpacing * 2
             spacing: Kirigami.Units.smallSpacing
-            FlatButton {
-                visible: !!sheet.entry.rollback
-                text: "Revenir à la version précédente"
-                enabled: window.idle(["run", "prebuild"])
-                onClicked: sheet.act(sheet.entry.rollback)
-            }
             Item { Layout.fillWidth: true }
             // Comme les autres fiches : « Fermer » avant les actions.
             FlatButton {
@@ -153,42 +150,50 @@ Dialog {
                 onClicked: sheet.close()
             }
             FlatButton {
-                visible: sheet.entry.adopted === true
                 text: "Annuler l'adoption"
-                enabled: window.idle(["run", "prebuild"])
+                enabled: sheet.entry.adopted === true && window.idle(["run", "prebuild"])
                 onClicked: sheet.act(() => backend.unadopt(sheet.entry.name))
             }
-            // Un seul bouton : le geste courant, les variantes dans le menu
-            // de la flèche (comme dans l'onglet).
+            // Un seul bouton : adopter la version en ligne, sans installer ; les
+            // variantes dans le menu de la flèche.
             SplitButton {
-                visible: sheet.entry.updatable === true
                 highlighted: true
                 iconName: "media-playback-start-symbolic"
-                text: "Adopter et installer"
-                mainEnabled: window.idle(["run", "prebuild"])
-                // Installer emporte aussi ce qui attend déjà (config, adoptions).
-                onClicked: sheet.act(() => backend.startUpdate(["--input", sheet.entry.name, "system", "home"]))
+                text: "Adopter sans installer"
+                mainEnabled: sheet.entry.updatable === true && window.idle(["run"])
+                onClicked: sheet.act(() => backend.updateInput(sheet.entry.name))
+                // Les sections disent sur quelle version porte chaque ligne.
+                MenuDivider { title: "Dernière version" }
+                // Installer emporte aussi ce qui attend déjà (config, adoptions) ;
+                // une entrée déjà adoptée n'a plus qu'à être installée.
                 MenuEntry {
-                    text: "Adopter"
-                    enabled: window.idle(["run"])
-                    reason: "action en cours"
-                    onTriggered: sheet.act(() => backend.updateInput(sheet.entry.name))
+                    text: "Adopter et installer"
+                    enabled: (sheet.entry.updatable === true || sheet.entry.adopted === true)
+                             && window.idle(["run", "prebuild"])
+                    reason: sheet.entry.updatable === true || sheet.entry.adopted === true
+                            ? "action en cours" : "rien à adopter"
+                    onTriggered: sheet.act(() => backend.startUpdate(sheet.entry.updatable === true
+                        ? ["--input", sheet.entry.name, "system", "home"] : ["system", "home"]))
                 }
                 MenuEntry {
                     text: "Adopter et préparer"
-                    enabled: window.idle(["run", "prebuild"])
-                    reason: "action en cours"
+                    enabled: sheet.entry.updatable === true && window.idle(["run", "prebuild"])
+                    reason: sheet.entry.updatable === true ? "action en cours" : "rien à adopter"
                     onTriggered: sheet.act(() => backend.startPrebuild(["--input", sheet.entry.name, "--nix"]))
                 }
-            }
-            // Déjà adoptée, sans version plus récente : reste à installer.
-            FlatButton {
-                visible: sheet.entry.adopted === true && sheet.entry.updatable !== true
-                highlighted: true
-                icon.name: "media-playback-start-symbolic"
-                text: "Installer"
-                enabled: window.idle(["run", "prebuild"])
-                onClicked: sheet.act(() => backend.startUpdate(["system", "home"]))
+                MenuDivider { title: "Version précédente" }
+                MenuEntry {
+                    text: "Revenir et installer"
+                    enabled: !!sheet.entry.rollback && window.idle(["run", "prebuild"])
+                    reason: sheet.entry.rollback ? "action en cours" : "dépôt hors GitHub"
+                    onTriggered: sheet.act(() => sheet.entry.rollback(true))
+                }
+                MenuEntry {
+                    text: "Revenir sans installer"
+                    enabled: !!sheet.entry.rollback && window.idle(["run", "prebuild"])
+                    reason: sheet.entry.rollback ? "action en cours" : "dépôt hors GitHub"
+                    onTriggered: sheet.act(() => sheet.entry.rollback(false))
+                }
             }
         }
     }

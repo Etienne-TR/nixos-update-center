@@ -414,11 +414,13 @@ void Backend::resetRoutine() {
 void Backend::updateInput(const QString &name) { startUpdate({"--input", name}); }
 // Une entrée ramenée à sa révision précédente (flake.lock seul change, comme
 // une adoption : reste à installer).
-void Backend::rollbackInput(const QString &name) {
-  runEngine({"rollback-input", name}, [this](int code, const QByteArray &out) {
+void Backend::rollbackInput(const QString &name, bool install) {
+  runEngine({"rollback-input", name}, [this, name, install](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    else if (install) startUpdate({"system", "home"});
     refreshPending(true);
-    refreshPart("flake");
+    // Seule cette entrée a changé.
+    refreshInput(name);
   });
 }
 // Lance un workflow GitHub à la main, puis suit cette seule entrée jusqu'à la
@@ -471,15 +473,27 @@ void Backend::refreshWorkflow(const QString &name) {
     refreshPending(true);
   });
 }
+void Backend::refreshInput(const QString &name) {
+  if (m_refreshing.contains(name)) return;
+  m_refreshing.append(name);
+  emit refreshingChanged();
+  runEngine({"refresh-input", name}, [this, name](int code, const QByteArray &out) {
+    m_refreshing.removeOne(name);
+    emit refreshingChanged();
+    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    refreshPending(true);
+  });
+}
 void Backend::unadopt(const QString &name) {
   QStringList args{"unadopt"};
   if (!name.isEmpty()) args << name;
-  runEngine(args, [this](int code, const QByteArray &out) {
+  runEngine(args, [this, name](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
-    // Seul flake.lock a changé : état git tout de suite (rapide), puis la
-    // recherche du flake seul (~1 s). Ni configuration Nix ni Flatpaks.
+    // Seul flake.lock a changé : état git tout de suite, puis la version en
+    // ligne de la seule entrée annulée (de toutes si toutes le sont).
     refreshPending(true);
-    refreshPart("flake");
+    if (name.isEmpty()) refreshPart("flake");
+    else refreshInput(name);
   });
 }
 

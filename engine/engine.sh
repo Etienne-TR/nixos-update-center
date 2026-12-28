@@ -499,7 +499,7 @@ part_home() {
 # flatpak-update lancé à côté) : la seconde attend la première.
 # Références à mettre à jour (flatpak-update REF…) ; aucune : toutes.
 flatpak_refs=() flatpak_commit=""
-flatpak_download=""
+flatpak_download="" flatpak_remove=""
 part_flatpak() {
   (
     flock 7
@@ -513,7 +513,12 @@ part_flatpak() {
       flatpak update --user -y --noninteractive --commit="$flatpak_commit" "${flatpak_refs[@]}" || exit 1
       exit 0
     fi
-    flatpak update --user -y --noninteractive "${flatpak_refs[@]}" || exit 1
+    # Désinstallation : les données de l'application (~/.var/app) restent.
+    if [ -n "$flatpak_remove" ]; then
+      flatpak uninstall --user -y --noninteractive "${flatpak_refs[@]}" || exit 1
+    else
+      flatpak update --user -y --noninteractive "${flatpak_refs[@]}" || exit 1
+    fi
     # Sans le bloc « These runtimes … are pinned and won't be removed »
     # répété à chaque fois. pipefail garde l'échec de flatpak.
     flatpak uninstall --user --unused -y --noninteractive 2>&1 |
@@ -548,13 +553,17 @@ recover_interrupted() {
 # Mise à jour des Flatpaks seule, à côté d'une exécution Nix (adopter,
 # appliquer) : état dans flatpak.json (même forme que run.json), journal à
 # part, entrée dans l'historique.
-cmd_flatpak_update() { # [--download | [--older] --commit C] [REF…] : seulement ces applications (à ce commit)
+cmd_flatpak_update() { # [--download | --uninstall | [--older] --commit C] [REF…] : seulement ces applications (à ce commit)
   recover_interrupted
   [ "$(cfg .flatpak)" = true ] || die "Flatpak désactivé dans la configuration."
   local r older=""
   # Téléchargement seul (préparation), action « flatpak_download ».
   if [ "${1:-}" = --download ]; then
     flatpak_download=1
+    shift
+  fi
+  if [ "${1:-}" = --uninstall ]; then
+    flatpak_remove=1
     shift
   fi
   # La version demandée précède l'actuelle : l'action est nommée autrement.
@@ -571,6 +580,8 @@ cmd_flatpak_update() { # [--download | [--older] --commit C] [REF…] : seulemen
     [[ "$r" =~ ^[A-Za-z0-9._/-]+$ ]] || die "référence Flatpak invalide : $r"
     flatpak_refs+=("$r")
   done
+  # Sans référence, « flatpak uninstall » n'aurait pas de cible.
+  [ -z "$flatpak_remove" ] || [ "${#flatpak_refs[@]}" -gt 0 ] || die "désinstallation : référence manquante."
   # Partie : « flatpak » (mise à jour) ou « flatpak_download » (préparation).
   local pn=flatpak
   [ -z "$flatpak_download" ] || pn=flatpak_download
@@ -594,6 +605,14 @@ cmd_flatpak_update() { # [--download | [--older] --commit C] [REF…] : seulemen
     part_label[$pn]="Version antérieure${version:+ $version} ($app)"
     run_step="Retour à une version antérieure de ${name:-$app}${version:+ ($version)}"
   fi
+  if [ -n "$flatpak_remove" ]; then
+    local removed
+    removed=$(cut -d/ -f2 <<<"${flatpak_refs[0]}")
+    # Nom lu avant la désinstallation, qui retire le raccourci.
+    name=$(flatpak_desktop_name "$removed")
+    part_label[$pn]="Désinstallation ($removed)"
+    run_step="Désinstallation de ${name:-$removed}"
+  fi
   part_state[$pn]=running
   local out="$state/flatpak.json"
   run_record | write_json "$out"
@@ -604,7 +623,9 @@ cmd_flatpak_update() { # [--download | [--older] --commit C] [REF…] : seulemen
     run_state=success part_state[$pn]=success
   else
     run_state=failed part_state[$pn]=failed
-    notify dialog-error-symbolic "Mise à jour des Flatpaks en échec" "Voir le journal : onglet Journal" -t 0
+    local failed="Mise à jour des Flatpaks en échec"
+    [ -z "$flatpak_remove" ] || failed="Désinstallation Flatpak en échec"
+    notify dialog-error-symbolic "$failed" "Voir le journal : onglet Journal" -t 0
   fi
   run_finished=$(now) run_step=""
   run_record | write_json "$out"
@@ -956,15 +977,31 @@ sample_path() { # référence de flake, système, cache
   echo "$out"
 }
 
-# Premier cache binaire (substituters) qui a ce chemin ; échec si aucun.
+# Premier cache binaire (substituters) qui a ce chemin ; échec si aucun. La
+# réponse est gardée 10 min : la vérification rapide (reuse_probes) la reprend
+# au lieu de réinterroger chaque cache, les recherches la redemandent.
 remote_cache() { # chemin du magasin
-  local hash c
+  local hash c found="" key="nar:$1" file="$state/input-cache.json" t
+  if [ -n "${reuse_probes:-}" ]; then
+    t=$(jq -r --arg k "$key" '.[$k].t // 0' "$file" 2>/dev/null || echo 0)
+    if [ $(($(now) - t)) -lt 600 ]; then
+      found=$(jq -r --arg k "$key" '.[$k].c // ""' "$file")
+      [ -n "$found" ] && echo "$found"
+      return
+    fi
+  fi
   hash=$(basename "$1")
   hash=${hash%%-*}
   for c in $(nix config show substituters 2>/dev/null); do
-    if curl -fsI --max-time 5 "${c%/}/$hash.narinfo" >/dev/null 2>&1; then echo "$c"; return 0; fi
+    if curl -fsI --max-time 5 "${c%/}/$hash.narinfo" >/dev/null 2>&1; then
+      found=$c
+      break
+    fi
   done
-  return 1
+  if [ -s "$file" ]; then
+    jq --arg k "$key" --arg c "$found" --argjson t "$(now)" '.[$k] = {t: $t, c: $c}' "$file" | write_json "$file"
+  fi
+  [ -n "$found" ] && echo "$found"
 }
 
 # Le binaire du paquet principal d'une entrée est-il déjà disponible sans
@@ -1064,6 +1101,30 @@ cmd_refresh_workflow() { # entrée
   jq --arg n "$n" --argjson v "${v:-null}" '.flakeInputs |= map(if .name == $n then .actions = $v else . end)' "$file" |
     write_json "$file"
   flock -u 9
+}
+
+# Recherche la nouvelle version d'une seule entrée (nix flake update à blanc,
+# flake.lock inchangé) et remplace son seul résultat dans pending.json ; puis
+# relit ses workflows.
+cmd_refresh_input() { # entrée
+  local n="${1:?}" file="$state/pending.json" tmp up
+  mkdir -p "$state"
+  tmp=$(mktemp -d)
+  if ! (cd "$flake" && nix flake update "$n" --output-lock-file "$tmp/new.lock" >/dev/null 2>&1); then
+    rm -rf "$tmp"
+    die "recherche de la nouvelle version de $n impossible (réseau ?)"
+  fi
+  up=$(lock_diff "$flake/flake.lock" "$tmp/new.lock")
+  rm -rf "$tmp"
+  exec 9>"$state/pending-write.lock"
+  flock 9
+  # shellcheck disable=SC2016 # variables de jq
+  { [ -s "$file" ] && cat "$file" || echo '{}'; } |
+    jq --arg n "$n" --argjson up "$up" \
+      '.upstream.inputs = ([.upstream.inputs[]? | select(.name != $n)] + [$up[] | select(.name == $n)])' |
+    write_json "$file"
+  flock -u 9
+  cmd_refresh_workflow "$n"
 }
 
 # Workflows d'un dépôt sur sa branche par défaut : la dernière exécution de
@@ -1470,7 +1531,7 @@ cmd_pending() {
     return
   fi
   case "${1:-}" in
-    --quick) pending_quick=1 do_sys="" do_home="" do_flake="" do_flatpak="" ;;
+    --quick) pending_quick=1 reuse_probes=1 do_sys="" do_home="" do_flake="" do_flatpak="" ;;
     --only)
       pending_quick=1 do_sys="" do_home="" do_flake="" do_flatpak=""
       case "${2:-}" in
@@ -2014,22 +2075,45 @@ lock_restore_input() { # nom, flake.lock source (JSON)
   nix flake lock >/dev/null 2>&1 || true
 }
 
-# Ramène une entrée à sa révision précédente : la plus récente version
-# committée de flake.lock où elle en avait une autre. Comme une adoption, le
-# changement reste à installer (et s'annule de la même façon).
+# Ramène une entrée à la révision d'avant celle qui est installée : la
+# version committée de flake.lock qui la précède. La référence est la version
+# installée, pas celle de flake.lock : répéter le retour vise donc la même
+# révision. Comme une adoption, le changement reste à installer (et s'annule
+# de la même façon).
 cmd_rollback_input() { # ENTRÉE
   systemctl --user is-active --quiet "$NAME-run.service" && die "une mise à jour est en cours"
   cd "$flake" || die "dossier de configuration introuvable : $flake"
-  local name="${1:-}" cur h rev="" old=""
+  local name="${1:-}" inst f h r rev="" old="" lock seen="" newest=""
   [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || die "nom d'entrée invalide : $name"
-  cur=$(jq -r --arg n "$name" '. as $L | $L.nodes[$L.nodes.root.inputs[$n] // ""].locked.rev // empty' flake.lock)
-  [ -n "$cur" ] || die "entrée sans révision dans flake.lock : $name"
-  for h in $(git log --format=%H -n 80 -- flake.lock); do
-    old=$(git show "$h:./flake.lock" 2>/dev/null) || continue
-    rev=$(jq -r --arg n "$name" '. as $L | $L.nodes[$L.nodes.root.inputs[$n] // ""].locked.rev // empty' <<<"$old")
-    [ -z "$rev" ] || [ "$rev" = "$cur" ] || break
-    rev="" old=""
+  # shellcheck disable=SC2016 # variables de jq
+  local query='. as $L | $L.nodes[$L.nodes.root.inputs[$n] // ""].locked.rev // empty'
+  # flake.lock de la dernière installation ; sans trace d'elle, le committé.
+  for f in "$state/installed-system.lock" "$state/installed-home.lock"; do
+    [ -e "$f" ] || continue
+    [ -n "$newest" ] && ! [ "$f" -nt "$newest" ] || newest=$f
   done
+  if [ -n "$newest" ]; then
+    inst=$(jq -r --arg n "$name" "$query" "$newest")
+  else
+    inst=$(git show HEAD:./flake.lock | jq -r --arg n "$name" "$query")
+  fi
+  [ -n "$inst" ] || die "entrée sans révision installée : $name"
+  for h in $(git log --format=%H -n 80 -- flake.lock); do
+    lock=$(git show "$h:./flake.lock" 2>/dev/null) || continue
+    r=$(jq -r --arg n "$name" "$query" <<<"$lock")
+    [ -n "$r" ] || continue
+    if [ "$r" = "$inst" ]; then
+      seen=1
+    elif [ -n "$seen" ]; then
+      rev=$r old=$lock
+      break
+    fi
+  done
+  # Version installée jamais committée : la dernière committée la précède.
+  if [ -z "$seen" ]; then
+    old=$(git show HEAD:./flake.lock) || die "flake.lock committé introuvable"
+    rev=$(jq -r --arg n "$name" "$query" <<<"$old")
+  fi
   [ -n "$rev" ] || die "aucune révision antérieure de $name dans l'historique de flake.lock"
   lock_restore_input "$name" "$old" || die "retour en arrière impossible pour $name"
   echo "$name ramené à ${rev:0:12} (à installer)."
@@ -2144,6 +2228,7 @@ case "$cmd" in
   unadopt) cmd_unadopt "$@" ;;
   run-workflow) cmd_run_workflow "$@" ;;
   refresh-workflow) cmd_refresh_workflow "$@" ;;
+  refresh-input) cmd_refresh_input "$@" ;;
   rollback-input) cmd_rollback_input "$@" ;;
   git-add) cmd_git_add "$@" ;;
   slow) cmd_slow ;;
