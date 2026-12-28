@@ -60,9 +60,9 @@ Item {
               busy = Kirigami.Theme.neutralTextColor, good = Kirigami.Theme.positiveTextColor;
         const word = { success: "réussi", failure: "échoué", running: "en cours", unknown: "indisponible" };
         const site = row.github ? "https://github.com/" + row.repo.owner + "/" + row.repo.repo : "";
-        // Ligne « Workflow » : pour une entrée personnelle ; sans workflow, un
-        // tiret seul, sans lien ni bouton.
-        let actions = row.own ? { label: "Workflow", color: plain, text: "—" } : null;
+        // Ligne « Workflow » : ses workflows, pour une entrée personnelle ; sinon
+        // (ou sans workflow) un tiret seul, sans lien ni bouton.
+        let actions = { label: "Workflow", color: plain, text: "—" };
         if (row.ci !== "") {
             // Le workflow qui compte : en échec, sinon en cours, sinon le dernier.
             const list = row.actions ? (row.actions.workflows || []).slice() : [];
@@ -93,13 +93,15 @@ Item {
         else if (i.binary === "cached")
             Object.assign(binary, { text: "prêt · " + (i.local === true ? backend.host : "cache"), color: good });
         else if (i.binary === "missing") binary.text = "à construire · " + backend.host;
-        const cache = { label: "Cache", color: plain, text: host(i.cache) || host(row.base.cache) || "aucun" };
+        const cache = { label: "Cache", color: plain, text: host(i.cache) || host(row.base.cache) || "—" };
         const origin = { label: "Dépôt", color: plain, link: "Voir le dépôt", url: site,
                          text: row.repo && row.repo.owner ? row.repo.owner + "/" + row.repo.repo : row.base.type || "—" };
         // Titres des nouveaux commits, une ligne chacun, sous le dépôt.
-        const commits = (row.current ? [] : i.subjects || []).map(
+        const titles = row.current ? [] : i.subjects || [];
+        const commits = (titles.length ? titles : ["—"]).map(
             (t, k) => ({ label: k ? "" : "Commits", color: plain, text: t }));
-        const facts = [origin, ...commits, cache, binary].concat(actions ? [actions] : []);
+        // Les mêmes lignes pour toutes les fiches, « — » quand il n'y a rien.
+        const facts = [origin, ...commits, cache, binary, actions];
         window.showInput({
             name: i.name, headline: row.headline, subline: row.subline, facts: facts,
             changes: row.url,
