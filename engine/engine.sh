@@ -945,6 +945,17 @@ output_path() { # référence de flake, système, cache
   echo "$out"
 }
 
+# Une collection de paquets sans paquet principal (nixpkgs) : son cache se
+# cherche avec l'un d'eux, « hello ». Gardé comme output_path.
+sample_path() { # référence de flake, système, cache
+  local key="h:$1" out
+  if ! out=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
+    out=$(timeout 120 nix eval --raw "$1#legacyPackages.$2.hello.outPath" 2>/dev/null || true)
+    jq --arg k "$key" --arg v "$out" '.[$k] = $v' "$3" | write_json "$3"
+  fi
+  echo "$out"
+}
+
 # Premier cache binaire (substituters) qui a ce chemin ; échec si aucun.
 remote_cache() { # chemin du magasin
   local hash c
@@ -981,6 +992,7 @@ has_cache() { # source de l'entrée, système, cache, références de flake…
   if jq -er --arg k "$key" '.[$k] // empty' "$file" 2>/dev/null; then return 0; fi
   for r in "$@"; do
     out=$(output_path "$r" "$sys" "$file")
+    [ -n "$out" ] || out=$(sample_path "$r" "$sys" "$file")
     if [ -n "$out" ] && c=$(remote_cache "$out"); then
       jq --arg k "$key" --arg v "$c" '.[$k] = $v' "$file" | write_json "$file"
       echo "$c"
@@ -1141,7 +1153,12 @@ direct_inputs() { # flake.lock, [force]
       jq --arg k "$miss" --argjson t "$(now)" '.[$k] = $t' "$cache" | write_json "$cache"
     fi
   done < <(jq -r '.[] | select(.type == "github" and .rev) | [.name, .owner, .repo, .rev] | @tsv' <<<"$list")
-  jq -c --argjson a "$acts" --argjson c "$caches" 'map(. + {actions: ($a[.name] // null), cache: ($c[.name] // null)})' <<<"$list"
+  # « package » : l'entrée a-t-elle un paquet principal (chemin de sortie
+  # évalué ci-dessus) ? null : pas encore su.
+  jq -c --argjson a "$acts" --argjson c "$caches" --slurpfile known "$cache" 'map(
+    $known[0]["o:github:\(.owner)/\(.repo)/\(.rev)"] as $out
+    | . + {actions: ($a[.name] // null), cache: ($c[.name] // null),
+           package: (if $out == null then null else $out != "" end)})' <<<"$list"
 }
 
 # Commits entre deux révisions (GitHub), en JSON : {n: leur nombre, s: les
@@ -1224,9 +1241,10 @@ lock_diff() { # ancien, nouveau
       subjects=$(jq -c '.s // []' <<<"$compare")
     fi
     binary=null
-    [ -z "$tv" ] || [ "$to" = - ] || [ -z "$(ref "$to")" ] || binary=$(substitutable "$(ref "$to")" "$sys" "$cache")
+    [ "$to" = - ] || [ -z "$(ref "$to")" ] || binary=$(substitutable "$(ref "$to")" "$sys" "$cache")
+    # Cache qui sert l'entrée, avec ou sans paquet principal.
     cached_by=""
-    if [ "$binary" != null ]; then
+    if [ "$to" != - ] && [ -n "$(ref "$to")" ]; then
       case "$type" in
         github) source="github:$owner/$repo" ;;
         *) source="git+$url" ;;

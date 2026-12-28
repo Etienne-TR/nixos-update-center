@@ -60,9 +60,10 @@ Item {
               busy = Kirigami.Theme.neutralTextColor, good = Kirigami.Theme.positiveTextColor;
         const word = { success: "réussi", failure: "échoué", running: "en cours", unknown: "indisponible" };
         const site = row.github ? "https://github.com/" + row.repo.owner + "/" + row.repo.repo : "";
-        // Ligne « Workflow » : ses workflows, pour une entrée personnelle ; sinon
-        // (ou sans workflow) un tiret seul, sans lien ni bouton.
-        let actions = { label: "Workflow", color: plain, text: "—" };
+        // Ligne « Workflow » : ses workflows, pour une entrée personnelle.
+        // Partout : « aucun » quand la ligne s'applique et qu'il n'y a rien,
+        // « — » quand elle ne s'applique pas à l'entrée.
+        let actions = { label: "Workflow", color: plain, text: row.own ? "aucun" : "—" };
         if (row.ci !== "") {
             // Le workflow qui compte : en échec, sinon en cours, sinon le dernier.
             const list = row.actions ? (row.actions.workflows || []).slice() : [];
@@ -88,17 +89,20 @@ Item {
         // « état · endroit » (cette machine, par son nom, ou le cache) ;
         // installé va de soi sur la machine.
         const binary = { label: "Binaire", color: plain, text: "—" };
-        if (row.current) binary.text = "installé";
+        // Sans paquet principal, ni binaire ni cache.
+        const packaged = row.current ? row.base.package !== false : !!i.binary;
+        if (!packaged) binary.text = "—";
+        else if (row.current) binary.text = "installé";
         else if (here) Object.assign(binary, { text: "en construction · " + backend.host, color: busy });
         else if (i.binary === "cached")
             Object.assign(binary, { text: "prêt · " + (i.local === true ? backend.host : "cache"), color: good });
         else if (i.binary === "missing") binary.text = "à construire · " + backend.host;
-        const cache = { label: "Cache", color: plain, text: host(i.cache) || host(row.base.cache) || "—" };
+        const cache = { label: "Cache", color: plain, text: host(i.cache) || host(row.base.cache) || (packaged ? "aucun" : "—") };
         const origin = { label: "Dépôt", color: plain, link: "Voir le dépôt", url: site,
                          text: row.repo && row.repo.owner ? row.repo.owner + "/" + row.repo.repo : row.base.type || "—" };
         // Titres des nouveaux commits, une ligne chacun, sous le dépôt.
         const titles = row.current ? [] : i.subjects || [];
-        const commits = (titles.length ? titles : ["—"]).map(
+        const commits = (titles.length ? titles : [row.current ? "aucun" : "indisponible"]).map(
             (t, k) => ({ label: k ? "" : "Commits", color: plain, text: t }));
         // Les mêmes lignes pour toutes les fiches, « — » quand il n'y a rien.
         const facts = [origin, ...commits, cache, binary, actions];
