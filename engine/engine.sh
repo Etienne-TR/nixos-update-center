@@ -1115,9 +1115,16 @@ cmd_refresh_input() { # entrée
     die "recherche de la nouvelle version de $n impossible (réseau ?)"
   fi
   up=$(lock_diff "$flake/flake.lock" "$tmp/new.lock")
-  rm -rf "$tmp"
   exec 9>"$state/pending-write.lock"
   flock 9
+  # Sa dernière version en ligne remplace celle gardée.
+  if [ -s "$state/online.lock" ]; then
+    # shellcheck disable=SC2016 # variables de jq
+    jq --arg n "$n" --slurpfile s "$tmp/new.lock" '($s[0]) as $S | $S.nodes.root.inputs[$n] as $k
+      | .nodes["online:" + $n] = $S.nodes[$k] | .nodes.root.inputs[$n] = "online:" + $n' \
+      "$state/online.lock" | write_json "$state/online.lock"
+  fi
+  rm -rf "$tmp"
   # shellcheck disable=SC2016 # variables de jq
   { [ -s "$file" ] && cat "$file" || echo '{}'; } |
     jq --arg n "$n" --argjson up "$up" \
@@ -1473,6 +1480,11 @@ flake_upstream() { # flake.lock, dossier temporaire
   local up
   echo "Recherche des nouvelles versions des entrées du flake (nix flake update à blanc)…" >&2
   (cd "$flake" && nix flake update --output-lock-file "$2/new.lock" >/dev/null 2>&1) || return 1
+  # La dernière version en ligne est un fait gardé à part de flake.lock :
+  # « nouvelle version » s'en déduit à chaque écriture (upstream_now).
+  # « newInputs » : entrées de flake.nix pas encore verrouillées.
+  jq --slurpfile l "$1" '. + {newInputs: ((.nodes.root.inputs | keys) - ($l[0].nodes.root.inputs | keys))}' \
+    "$2/new.lock" | write_json "$state/online.lock"
   up=$(lock_diff "$1" "$2/new.lock")
   echo "  $(count "$(jq length <<<"$up")" "nouvelle version en ligne" "nouvelles versions en ligne")" >&2
   echo "$up"
@@ -1483,6 +1495,19 @@ flake_upstream() { # flake.lock, dossier temporaire
 # entrée mise à jour seule a pu prendre une révision encore plus récente :
 # la prochaine recherche le dira), et les nouvelles entrées toujours
 # absentes de flake.lock.
+# Nouvelles versions au regard du flake.lock actuel, sans réseau : ce qu'il
+# change face à la dernière version en ligne connue. Adopter, annuler ou
+# revenir en arrière se voit ainsi tout de suite. Une entrée déjà plus
+# récente que la version connue n'a rien de nouveau.
+upstream_now() { # flake.lock
+  lock_diff "$1" "$state/online.lock" | jq -c --slurpfile o "$state/online.lock" \
+    'map(select(.name as $n
+       | if .from == null then $o[0].newInputs | index($n) != null
+         else .from.date == null or .to.date == null or .to.date >= .from.date end))'
+}
+
+# Sans version en ligne gardée (avant la première recherche) : les entrées de
+# la recherche précédente encore valables.
 upstream_kept() { # pending.json, flake.lock
   jq -c --slurpfile l "$2" '($l[0]) as $L
     | [.upstream.inputs[]? | select(if .from == null then $L.nodes.root.inputs[.name] == null
@@ -1696,10 +1721,14 @@ cmd_pending() {
 
   # Écriture de pending.json : une à la fois (recherche du flake en
   # parallèle).
+  local derived=""
+  if [ -z "$upstream_fresh" ] && [ -n "$pending_quick" ] && [ -s "$state/online.lock" ]; then
+    derived=$(upstream_now "$cur")
+  fi
   exec 9>"$state/pending-write.lock"
   flock 9
   if [ -z "$upstream_fresh" ] && [ -n "$pending_quick" ]; then
-    upstream=$(upstream_kept "$state/pending.json" "$cur")
+    upstream=${derived:-$(upstream_kept "$state/pending.json" "$cur")}
     upstream_ok=$(jq -c '.upstream.checked // false' "$state/pending.json" 2>/dev/null || echo false)
     upstream_time=$(jq -c '.upstream.time // 0' "$state/pending.json" 2>/dev/null || echo 0)
     # pending.json absent ou vide : jq ne sort rien.

@@ -33,8 +33,9 @@ class Backend : public QObject {
   Q_PROPERTY(QVariantMap pending READ pending NOTIFY pendingChanged)
   // Entrées dont un workflow lancé d'ici n'est pas fini.
   Q_PROPERTY(QStringList followed READ followed NOTIFY followedChanged)
-  // Entrées du flake dont la nouvelle version est en cours de recherche.
-  Q_PROPERTY(QStringList refreshing READ refreshing NOTIFY refreshingChanged)
+  // Entrées du flake sur lesquelles une action est en cours, du clic jusqu'à
+  // l'état final (« * » : toutes) : leur état affiché n'est pas à jour.
+  Q_PROPERTY(QStringList busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(bool pendingBusy READ pendingBusy NOTIFY pendingChanged)
   // Vérification en cours de type rapide (git seulement, moins d'une seconde).
   Q_PROPERTY(bool pendingQuick READ pendingQuick NOTIFY pendingChanged)
@@ -84,7 +85,7 @@ class Backend : public QObject {
   QVariantMap pending() const { return m_pending; }
   QString host() const { return QSysInfo::machineHostName(); }
   QStringList followed() const { return m_followed.keys(); }
-  QStringList refreshing() const { return m_refreshing; }
+  QStringList busy() const { return m_busy; }
   bool pendingBusy() const { return !m_pendingParts.isEmpty(); }
   // Seulement des vérifications rapides en cours.
   bool pendingQuick() const { return m_pendingParts == QStringList{"quick"}; }
@@ -170,7 +171,7 @@ class Backend : public QObject {
 
  signals:
   void followedChanged();
-  void refreshingChanged();
+  void busyChanged();
   void runChanged();
   void flatpakRunChanged();
   void checkLogChanged();
@@ -211,7 +212,13 @@ class Backend : public QObject {
   QVariantMap m_routine;
   QVariantMap m_flatpakAvailable;
   QStringList m_watched;
-  QStringList m_refreshing;
+  // Occupées ; parmi elles, celles qui attendent la fin d'une exécution,
+  // puis celles dont l'action est finie et qui attendent la relecture de
+  // l'état (rapide) : lancée après elle, d'où m_releasing.
+  QStringList m_busy, m_awaitingRun, m_settled, m_releasing;
+  bool m_quickAgain = false;
+  void hold(const QString &name);
+  void settle(const QString &name);
   QString m_configStamp;
   QTimer m_configTimer;
   QString configStamp() const;

@@ -14,6 +14,8 @@ Dialog {
     property var entry: ({})
     function show(e) { entry = e; open(); }
     function act(run) { close(); run(); }
+    // Action en cours sur l'entrée : boutons grisés jusqu'à son état final.
+    readonly property bool working: entry.working === true
 
     x: Math.round((parent.width - width) / 2)
     // Même hauteur de départ que les autres fiches.
@@ -61,7 +63,7 @@ Dialog {
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
                 opacity: 0.7
-                text: sheet.entry.subline || ""
+                text: sheet.working ? "mise à jour…" : sheet.entry.subline || ""
             }
             Link {
                 visible: !!sheet.entry.changes
@@ -128,7 +130,7 @@ Dialog {
                 FlatButton {
                     // Nouvelle version de cette entrée, et ses workflows.
                     text: "Actualiser"
-                    enabled: !!sheet.entry.name && backend.refreshing.indexOf(sheet.entry.name) < 0
+                    enabled: !!sheet.entry.name && !sheet.working
                     onClicked: backend.refreshInput(sheet.entry.name)
                 }
                 FlatButton {
@@ -151,7 +153,7 @@ Dialog {
             }
             FlatButton {
                 text: "Annuler l'adoption"
-                enabled: sheet.entry.adopted === true && window.idle(["run", "prebuild"])
+                enabled: !sheet.working && sheet.entry.adopted === true && window.idle(["run", "prebuild"])
                 onClicked: sheet.act(() => backend.unadopt(sheet.entry.name))
             }
             // Un seul bouton : adopter la version en ligne, sans installer ; les
@@ -160,7 +162,7 @@ Dialog {
                 highlighted: true
                 iconName: "media-playback-start-symbolic"
                 text: "Adopter sans installer"
-                mainEnabled: sheet.entry.updatable === true && window.idle(["run"])
+                mainEnabled: !sheet.working && sheet.entry.updatable === true && window.idle(["run"])
                 onClicked: sheet.act(() => backend.updateInput(sheet.entry.name))
                 // Les sections disent sur quelle version porte chaque ligne.
                 MenuDivider { title: "Dernière version" }
@@ -168,7 +170,7 @@ Dialog {
                 // une entrée déjà adoptée n'a plus qu'à être installée.
                 MenuEntry {
                     text: "Adopter et installer"
-                    enabled: (sheet.entry.updatable === true || sheet.entry.adopted === true)
+                    enabled: !sheet.working && (sheet.entry.updatable === true || sheet.entry.adopted === true)
                              && window.idle(["run", "prebuild"])
                     reason: sheet.entry.updatable === true || sheet.entry.adopted === true
                             ? "action en cours" : "rien à adopter"
@@ -177,20 +179,20 @@ Dialog {
                 }
                 MenuEntry {
                     text: "Adopter et préparer"
-                    enabled: sheet.entry.updatable === true && window.idle(["run", "prebuild"])
+                    enabled: !sheet.working && sheet.entry.updatable === true && window.idle(["run", "prebuild"])
                     reason: sheet.entry.updatable === true ? "action en cours" : "rien à adopter"
                     onTriggered: sheet.act(() => backend.startPrebuild(["--input", sheet.entry.name, "--nix"]))
                 }
                 MenuDivider { title: "Version précédente" }
                 MenuEntry {
                     text: "Revenir et installer"
-                    enabled: !!sheet.entry.rollback && window.idle(["run", "prebuild"])
+                    enabled: !sheet.working && !!sheet.entry.rollback && window.idle(["run", "prebuild"])
                     reason: sheet.entry.rollback ? "action en cours" : "dépôt hors GitHub"
                     onTriggered: sheet.act(() => sheet.entry.rollback(true))
                 }
                 MenuEntry {
                     text: "Revenir sans installer"
-                    enabled: !!sheet.entry.rollback && window.idle(["run", "prebuild"])
+                    enabled: !sheet.working && !!sheet.entry.rollback && window.idle(["run", "prebuild"])
                     reason: sheet.entry.rollback ? "action en cours" : "dépôt hors GitHub"
                     onTriggered: sheet.act(() => sheet.entry.rollback(false))
                 }

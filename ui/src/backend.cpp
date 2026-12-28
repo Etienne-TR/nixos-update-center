@@ -130,6 +130,7 @@ void Backend::readRun() {
     // Fin d'une mise à jour : ce qui attend n'est plus le même.
     if ((wasActive && !active) || newlyFinished) {
       refreshGenerations();
+      for (const QString &name : QStringList(m_awaitingRun)) settle(name);
       refreshPending(true);
     }
   }
@@ -304,6 +305,24 @@ void Backend::updateSummary() {
 }
 
 void Backend::startRun(const QStringList &args) {
+  // Entrées qu'elle adopte : occupées jusqu'à sa fin.
+  QStringList names;
+  if (args.value(0) == "install") {
+    for (int i = args.indexOf("--input"); i >= 0; i = args.indexOf("--input", i + 1))
+      names << args.value(i + 1);
+    if (args.contains("flake")) names << QStringLiteral("*");
+  }
+  for (const QString &name : names) {
+    hold(name);
+    m_awaitingRun.append(name);
+  }
+  // Jamais démarrée (refusée) : ne pas rester occupé.
+  if (!names.isEmpty())
+    QTimer::singleShot(20000, this, [this, names] {
+      if (runActive()) return;
+      for (const QString &name : names)
+        if (m_awaitingRun.contains(name)) settle(name);
+    });
   // Une vérification Nix en cours évaluerait la même config que la mise à
   // jour, en parallèle et pour rien (elle est refaite à la fin) : arrêtée.
   // Celle des Flatpaks (indépendante) et la rapide (git) continuent.
@@ -415,12 +434,19 @@ void Backend::updateInput(const QString &name) { startUpdate({"--input", name});
 // Une entrée ramenée à sa révision précédente (flake.lock seul change, comme
 // une adoption : reste à installer).
 void Backend::rollbackInput(const QString &name, bool install) {
+  hold(name);
   runEngine({"rollback-input", name}, [this, name, install](int code, const QByteArray &out) {
-    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
-    else if (install) startUpdate({"system", "home"});
-    refreshPending(true);
-    // Seule cette entrée a changé.
-    refreshInput(name);
+    if (code != 0) {
+      emit error(QString::fromUtf8(out).trimmed());
+      settle(name);
+    } else if (install) {
+      // Occupée jusqu'à la fin de l'installation.
+      m_awaitingRun.append(name);
+      startUpdate({"system", "home"});
+    } else {
+      // Le moteur déduit l'état de flake.lock : pas de nouvelle recherche.
+      settle(name);
+    }
   });
 }
 // Lance un workflow GitHub à la main, puis suit cette seule entrée jusqu'à la
@@ -473,27 +499,36 @@ void Backend::refreshWorkflow(const QString &name) {
     refreshPending(true);
   });
 }
+void Backend::hold(const QString &name) {
+  if (m_busy.contains(name)) return;
+  m_busy.append(name);
+  emit busyChanged();
+}
+// Action finie : l'entrée reste occupée jusqu'à la relecture de l'état.
+void Backend::settle(const QString &name) {
+  m_awaitingRun.removeOne(name);
+  if (!m_busy.contains(name) || m_settled.contains(name)) return;
+  m_settled.append(name);
+  refreshPending(true);
+}
 void Backend::refreshInput(const QString &name) {
-  if (m_refreshing.contains(name)) return;
-  m_refreshing.append(name);
-  emit refreshingChanged();
+  if (m_busy.contains(name)) return;
+  hold(name);
   runEngine({"refresh-input", name}, [this, name](int code, const QByteArray &out) {
-    m_refreshing.removeOne(name);
-    emit refreshingChanged();
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
-    refreshPending(true);
+    settle(name);
   });
 }
 void Backend::unadopt(const QString &name) {
   QStringList args{"unadopt"};
   if (!name.isEmpty()) args << name;
-  runEngine(args, [this, name](int code, const QByteArray &out) {
+  const QString held = name.isEmpty() ? QStringLiteral("*") : name;
+  hold(held);
+  runEngine(args, [this, held](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
-    // Seul flake.lock a changé : état git tout de suite, puis la version en
-    // ligne de la seule entrée annulée (de toutes si toutes le sont).
-    refreshPending(true);
-    if (name.isEmpty()) refreshPart("flake");
-    else refreshInput(name);
+    // Seul flake.lock a changé : le moteur en déduit les nouvelles versions,
+    // sans recherche.
+    settle(held);
   });
 }
 
@@ -547,8 +582,15 @@ void Backend::runPending(const QStringList &args) {
   // Déjà en cours : elle-même, ou la configuration pour une seule de ses
   // parties (system, home).
   if (m_pendingParts.contains(key) || m_pendingParts.contains("all")
-      || ((key == "system" || key == "home") && m_pendingParts.contains("config")))
+      || ((key == "system" || key == "home") && m_pendingParts.contains("config"))) {
+    // Une relecture rapide déjà en cours a pu lire l'état d'avant : relancée.
+    if (key == "quick") m_quickAgain = true;
     return;
+  }
+  if (key == "quick") {
+    m_releasing = m_settled;
+    m_settled.clear();
+  }
   // Nouvelle série de recherches (aucune autre visible) : journaux vidés.
   if (key != "quick" && std::all_of(m_pendingParts.cbegin(), m_pendingParts.cend(),
                                     [](const QString &p) { return p == "quick"; }))
@@ -579,6 +621,15 @@ void Backend::runPending(const QStringList &args) {
     const auto done = [this, key] {
       m_pendingParts.removeOne(key);
       emit pendingChanged();
+      if (key == "quick") {
+        for (const QString &name : std::as_const(m_releasing)) m_busy.removeOne(name);
+        if (!m_releasing.isEmpty()) emit busyChanged();
+        m_releasing.clear();
+        if (m_quickAgain) {
+          m_quickAgain = false;
+          refreshPending(true);
+        }
+      }
     };
     if (left > 0) {
       emit pendingChanged();

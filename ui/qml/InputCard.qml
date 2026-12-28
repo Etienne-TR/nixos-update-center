@@ -39,6 +39,10 @@ Item {
     readonly property color stateColor: updatable ? Kirigami.Theme.neutralTextColor
                                                   : Kirigami.Theme.positiveTextColor
     readonly property bool current: !updatable && !adopted
+    // Une action est en cours sur elle : son état affiché n'est pas à jour.
+    readonly property bool working: backend.busy.indexOf(input.name) >= 0
+        || (backend.busy.indexOf("*") >= 0 && !current) || (adopted && backend.run.active === true)
+    onWorkingChanged: if (window && window.openEntry === input.name) Qt.callLater(row.clicked)
     // Construction de cette entrée en cours ici (préparation ou mise à jour),
     // d'après le nom des paquets en cours (« nom-version », ou « nom_version »
     // pour l'archive téléchargée).
@@ -125,7 +129,7 @@ Item {
         window.showInput({
             name: i.name, headline: row.headline, subline: row.subline, facts: facts,
             changes: row.url,
-            updatable: row.updatable, adopted: row.adopted,
+            updatable: row.updatable, adopted: row.adopted, working: row.working,
             // Retour à la révision précédente de flake.lock (à installer,
             // comme une adoption).
             rollback: !row.github ? null : install => window.ask("Révision précédente de " + i.name,
@@ -224,7 +228,7 @@ Item {
             Layout.fillWidth: true
             elide: Text.ElideRight
             opacity: 0.65
-            text: row.summary
+            text: row.working ? "mise à jour…" : row.summary
         }
     }
     MouseArea {
