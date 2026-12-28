@@ -4,9 +4,12 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
 // Une entrée directe du flake, en carte de deux lignes : le nom et ses
-// étiquettes, puis ce qui change (ou la date, à jour). Sa couleur dit son
-// état : orange, une version en ligne à adopter ; vert, adoptée, à installer ;
-// discrète, à jour. Un clic ouvre sa fiche, avec le détail et les actions.
+// étiquettes, puis ce qui change (ou la date, à jour). Cette deuxième ligne est
+// à la couleur d'accent tant que rien n'est installé ; s'y ajoutent, et se
+// cumulent : un rond en haut à droite, une version en ligne à adopter ; un fond
+// gris, adoptée, à installer (compté dans le titre de la section). Le survol ne
+// touche que le contour, pour ne pas ressembler à une adoption. Un clic ouvre
+// sa fiche, avec le détail et les actions.
 Item {
     id: row
     required property var input
@@ -36,12 +39,15 @@ Item {
     property bool updatable: false
     // Entrée adoptée, pas encore installée : « Annuler l'adoption ».
     property bool adopted: false
-    readonly property color stateColor: updatable ? Kirigami.Theme.neutralTextColor
-                                                  : Kirigami.Theme.positiveTextColor
     readonly property bool current: !updatable && !adopted
+    // Installation en cours (système ou Home Manager) : elle emporte les
+    // entrées adoptées ; l'adoption d'une autre entrée ne les touche pas.
+    readonly property bool installing: backend.run.active === true
+        && (backend.run.parts || []).some(p => p.id === "system" || p.id === "home")
     // Une action est en cours sur elle : son état affiché n'est pas à jour.
     readonly property bool working: backend.busy.indexOf(input.name) >= 0
-        || (backend.busy.indexOf("*") >= 0 && !current) || (adopted && backend.run.active === true)
+        || (backend.busy.indexOf("*online") >= 0 && updatable)
+        || (backend.busy.indexOf("*adopted") >= 0 && adopted) || (adopted && installing)
     onWorkingChanged: if (window && window.openEntry === input.name) Qt.callLater(row.clicked)
     // Construction de cette entrée en cours ici (préparation ou mise à jour),
     // d'après le nom des paquets en cours (« nom-version », ou « nom_version »
@@ -67,6 +73,9 @@ Item {
     // sur cette entrée en reprend les nouvelles.
     // (window manque si la carte est déjà détruite au moment de l'appel.)
     Component.onCompleted: Qt.callLater(() => { if (window && window.openEntry === input.name) row.clicked(); })
+    // Nouvelle version en ligne : un rond à la couleur d'accent (les couleurs
+    // « neutre » et « positive » de certains thèmes se confondent).
+    readonly property bool news: updatable && !working
     // Largeur où tout le texte tient : elle fixe le nombre de colonnes.
     implicitWidth: column.implicitWidth + 2 * column.anchors.margins
     implicitHeight: column.implicitHeight + 2 * column.anchors.margins
@@ -143,10 +152,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: window.cornerRadius * 2
-        color: row.current ? Qt.alpha(Kirigami.Theme.textColor, mouse.containsMouse ? 0.07 : 0)
-                           : Qt.alpha(row.stateColor, mouse.containsMouse ? 0.18 : 0.09)
+        color: Qt.alpha(Kirigami.Theme.textColor, row.adopted ? 0.09 : 0)
         border.width: 1
-        border.color: row.current ? Qt.alpha(Kirigami.Theme.textColor, 0.12) : Qt.alpha(row.stateColor, 0.55)
+        border.color: Qt.alpha(Kirigami.Theme.textColor, mouse.containsMouse ? 0.4 : row.adopted ? 0.22 : 0.12)
     }
     ColumnLayout {
         id: column
@@ -160,13 +168,6 @@ Item {
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
                 text: row.input.name
-                font.weight: row.current ? Font.Normal : Font.DemiBold
-            }
-            Tag {
-                visible: row.adopted
-                text: "adoptée"
-                tinted: true
-                tint: Kirigami.Theme.positiveTextColor
             }
             Tag {
                 visible: row.building
@@ -223,12 +224,32 @@ Item {
                     ? "Le binaire est téléchargeable depuis un cache : pas de compilation"
                     : "Un cache sert d'habitude cette entrée, pas encore cette version : l'adopter maintenant la compilerait ici"
             }
+            // Nouvelle version : une forme en plus de la couleur, au coin.
+            Rectangle {
+                visible: row.news
+                implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.45)
+                implicitHeight: implicitWidth
+                radius: width / 2
+                color: Kirigami.Theme.activeTextColor
+            }
+            // Action en cours sur l'entrée : à la place du rond, sans rien
+            // changer au reste de la carte.
+            BusyIndicator {
+                visible: row.working
+                running: visible
+                padding: 0
+                // À peine plus grand que le rond qu'il remplace.
+                implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.6)
+                implicitHeight: implicitWidth
+            }
         }
         Label {
             Layout.fillWidth: true
             elide: Text.ElideRight
-            opacity: 0.65
-            text: row.working ? "mise à jour…" : row.summary
+            // En couleur tant que ce n'est pas installé, adoptée ou non.
+            color: row.current ? Kirigami.Theme.textColor : Kirigami.Theme.activeTextColor
+            opacity: row.current ? 0.65 : 1
+            text: row.summary
         }
     }
     MouseArea {

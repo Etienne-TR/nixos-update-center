@@ -310,7 +310,8 @@ void Backend::startRun(const QStringList &args) {
   if (args.value(0) == "install") {
     for (int i = args.indexOf("--input"); i >= 0; i = args.indexOf("--input", i + 1))
       names << args.value(i + 1);
-    if (args.contains("flake")) names << QStringLiteral("*");
+    // Toutes les versions en ligne (« Tout adopter »).
+    if (args.contains("flake")) names << QStringLiteral("*online");
   }
   for (const QString &name : names) {
     hold(name);
@@ -522,7 +523,8 @@ void Backend::refreshInput(const QString &name) {
 void Backend::unadopt(const QString &name) {
   QStringList args{"unadopt"};
   if (!name.isEmpty()) args << name;
-  const QString held = name.isEmpty() ? QStringLiteral("*") : name;
+  // Sans nom : toutes les entrées adoptées.
+  const QString held = name.isEmpty() ? QStringLiteral("*adopted") : name;
   hold(held);
   runEngine(args, [this, held](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());

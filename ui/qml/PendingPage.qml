@@ -228,28 +228,22 @@ Item {
                 topPadding: 0
                 readonly property var online: confCard.online
                 readonly property var adopted: confCard.lockInputs
-                function askUnadopt() {
-                    const many = adopted.length > 1;
-                    window.ask("Annulation de l'adoption",
-                        "flake.lock revient à sa version committée ; " + (many ? "ces entrées redeviennent" : "cette entrée redevient")
-                        + " des versions en ligne, à adopter plus tard.",
-                        () => backend.unadopt(), many ? "Annuler les adoptions" : "Annuler l'adoption");
-                }
                 title: "Entrées du flake"
                 subtitle: page.upstream.time ? "vérifiées " + window.when(page.upstream.time) : ""
-                badge: online.length > 0 ? online.length + " à adopter"
-                     : adopted.length > 0 ? adopted.length + (adopted.length > 1 ? " adoptées" : " adoptée")
-                     : ""
-                badgeColor: online.length > 0 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
+                // Deux étiquettes : en couleur comme les cartes à adopter,
+                // neutre comme le fond des cartes à installer.
+                badge: online.length > 0 ? online.length + " à adopter" : ""
+                badgeColor: Kirigami.Theme.activeTextColor
+                tag: adopted.length > 0 ? adopted.length + " à installer" : ""
                 bodyVisible: confCard.entries.length > 0 || !page.upstream.checked
                 Label {
                     visible: !page.upstream.checked && confCard.entries.length === 0
                     text: "Pas encore recherchées (ou réseau indisponible)"
                     opacity: 0.7
                 }
-                // Une carte par entrée, dans l'ordre alphabétique : la couleur
-                // dit l'état. Étirées sur toute la largeur, avec une colonne
-                // de plus dès que la plus longue y tient sans être coupée.
+                // Une carte par entrée, dans l'ordre alphabétique, son état
+                // affiché par InputCard. Étirées sur toute la largeur, avec
+                // une colonne de plus dès que la plus longue y tient sans être coupée.
                 GridLayout {
                     id: grid
                     property real cardWidth: Kirigami.Units.gridUnit * 8
@@ -278,7 +272,8 @@ Item {
                             headline: moving ? page.versionLabel(modelData.input)
                                     : (modelData.base.rev || "?").slice(0, 7)
                             subline: modelData.online ? page.sheetSubline(modelData.input)
-                                   : modelData.adopted ? "adoptée, pas encore installée" : summary
+                                   : modelData.adopted ? page.sheetSubline(modelData.input) + " · adoptée, pas encore installée"
+                                   : summary
                             url: moving ? page.compareUrl(modelData.input) : ""
                             updatable: modelData.online
                             adopted: modelData.adopted
@@ -322,7 +317,7 @@ Item {
                             text: "Annuler les adoptions"
                             enabled: flakeCard.adopted.length > 0 && window.idle(["prebuild"])
                             reason: flakeCard.adopted.length === 0 ? "aucune adoption" : "préparation en cours"
-                            onTriggered: flakeCard.askUnadopt()
+                            onTriggered: backend.unadopt()
                         }
                     },
                     // Relance seulement la recherche des nouvelles versions.

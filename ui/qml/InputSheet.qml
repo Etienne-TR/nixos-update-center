@@ -67,7 +67,7 @@ Dialog {
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
                 opacity: 0.7
-                text: sheet.working ? "mise à jour…" : sheet.entry.subline || ""
+                text: sheet.entry.subline || ""
             }
             Link {
                 visible: !!sheet.entry.changes
