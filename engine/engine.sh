@@ -548,13 +548,18 @@ recover_interrupted() {
 # Mise à jour des Flatpaks seule, à côté d'une exécution Nix (adopter,
 # appliquer) : état dans flatpak.json (même forme que run.json), journal à
 # part, entrée dans l'historique.
-cmd_flatpak_update() { # [--download | --commit C] [REF…] : seulement ces applications (à ce commit)
+cmd_flatpak_update() { # [--download | [--older] --commit C] [REF…] : seulement ces applications (à ce commit)
   recover_interrupted
   [ "$(cfg .flatpak)" = true ] || die "Flatpak désactivé dans la configuration."
-  local r
+  local r older=""
   # Téléchargement seul (préparation), action « flatpak_download ».
   if [ "${1:-}" = --download ]; then
     flatpak_download=1
+    shift
+  fi
+  # La version demandée précède l'actuelle : l'action est nommée autrement.
+  if [ "${1:-}" = --older ]; then
+    older=1
     shift
   fi
   if [ "${1:-}" = --commit ]; then
@@ -578,11 +583,24 @@ cmd_flatpak_update() { # [--download | --commit C] [REF…] : seulement ces appl
   part_label[$pn]="Flatpak"
   # Une application : son identifiant (app/org.gimp.GIMP/x86_64/stable).
   [ "${#flatpak_refs[@]}" -eq 0 ] || part_label[$pn]="Flatpak ($(printf '%s\n' "${flatpak_refs[@]}" | cut -d/ -f2 | paste -sd, | sed 's/,/, /g'))"
+  # Version antérieure : « Version antérieure 1.2 (identifiant) », que
+  # l'interface distingue d'une mise à jour ; en clair pour « status » et le
+  # journal.
+  if [ -n "$older" ] && [ -n "$flatpak_commit" ] && [ "${#flatpak_refs[@]}" -eq 1 ]; then
+    local app version name
+    app=$(cut -d/ -f2 <<<"${flatpak_refs[0]}")
+    version=$(jq -r --arg c "${flatpak_commit:0:12}" '.[$c] // ""' "$state/flatpak-versions.json" 2>/dev/null || true)
+    name=$(flatpak_desktop_name "$app")
+    part_label[$pn]="Version antérieure${version:+ $version} ($app)"
+    run_step="Retour à une version antérieure de ${name:-$app}${version:+ ($version)}"
+  fi
   part_state[$pn]=running
   local out="$state/flatpak.json"
   run_record | write_json "$out"
   trap 'run_state=stopped part_state[$pn]=failed run_finished=$(now); run_record | write_json "$out"; run_record | jq -c . >>"$history"; exit 143' TERM
-  if part_flatpak >"$run_log" 2>&1; then
+  # Première ligne du journal : ce qui est fait.
+  echo "$run_step" >"$run_log"
+  if part_flatpak >>"$run_log" 2>&1; then
     run_state=success part_state[$pn]=success
   else
     run_state=failed part_state[$pn]=failed

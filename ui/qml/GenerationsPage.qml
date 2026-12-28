@@ -345,7 +345,7 @@ ColumnLayout {
                 onClicked: {
                     const it = history.pick;
                     history.close();
-                    if (it.kind === "flatpak") backend.startFlatpakUpdate(["--commit", it.commit, it.ref]);
+                    if (it.kind === "flatpak") backend.startFlatpakUpdate((it.rank > 0 ? ["--older"] : []).concat(["--commit", it.commit, it.ref]));
                     else it.kind === "system" ? backend.rollbackSystem(it.number) : backend.rollbackHome(it.number);
                 }
             }

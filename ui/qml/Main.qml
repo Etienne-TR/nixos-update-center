@@ -488,7 +488,13 @@ ApplicationWindow {
         case "system": return "Installation · NixOS";
         case "home": return "Installation · Home Manager";
         case "flake": return one ? "Adoption · " + one[1].split(" ").join(", ") : "Adoption · toutes les entrées du flake";
-        case "flatpak": return "Installation · " + (one ? one[1].split(", ").map(window.flatpakName).join(", ") : "Flatpaks");
+        case "flatpak": {
+            const apps = one ? one[1].split(", ").map(window.flatpakName).join(", ") : "Flatpaks";
+            // Version antérieure choisie dans l'historique de l'application.
+            const older = /^Version antérieure ?(.*?) \(/.exec(label || "");
+            return older ? "Retour arrière · " + apps + (older[1] ? " (version " + older[1] + ")" : "")
+                         : "Installation · " + apps;
+        }
         case "rollback_system": case "rollback_home": {
             // Numéro de la génération, à la fin du libellé du moteur.
             const n = /(\d+)$/.exec(label || "");
