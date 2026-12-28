@@ -12,7 +12,11 @@ Dialog {
     // { name, headline, subline, facts: [{label, text, color, url, link, launch}],
     //   changes, updatable, adopted, rollback(install) (null hors GitHub) }.
     property var entry: ({})
-    function show(e) { entry = e; open(); }
+    function show(e) { entry = e; shown = true; open(); }
+    // Faux dès le début de la fermeture (« visible » le reste pendant le
+    // fondu) : une carte recréée à ce moment ne doit pas rouvrir la fiche.
+    property bool shown: false
+    onAboutToHide: shown = false
     function act(run) { close(); run(); }
     // Action en cours sur l'entrée : boutons grisés jusqu'à son état final.
     readonly property bool working: entry.working === true
