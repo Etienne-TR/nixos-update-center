@@ -655,13 +655,11 @@ void Backend::refreshPending(bool quick) {
   refreshPart("all");
 }
 
-// Une demande groupée (« nix » : configuration et flake ; « all » : les
-// trois) décomposée en recherches de base, chacune lancée seulement si elle
+// Une demande groupée (« all » : les trois) décomposée en recherches de base, chacune lancée seulement si elle
 // ne tourne pas déjà : jamais deux fois la même, quel que soit le bouton.
 void Backend::refreshPart(const QString &part) {
   const QStringList leaves = part == "all" ? QStringList{"config", "flake", "flatpak"}
-                             : part == "nix" ? QStringList{"config", "flake"}
-                                             : QStringList{part};
+                             : QStringList{part};
   for (const QString &leaf : leaves) runPending({"--only", leaf});
 }
 

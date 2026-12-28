@@ -631,13 +631,12 @@ Item {
                             onTriggered: backend.startUpdate(["home"])
                         }
                     },
-                    // Vérifie la configuration et cherche les nouvelles versions.
+                    // Vérifie la configuration seule (les nouvelles versions ont
+                    // le bouton de la section des entrées du flake).
                     IconAction {
                         iconName: "view-refresh-symbolic"
-                        // Configuration et flake : active tant que l'une des
-                        // deux ne tourne pas (le backend lance le reste).
-                        enabled: window.idle(["run"]) && (window.idle(["check:config"]) || window.idle(["check:flake"]))
-                        onClicked: backend.refreshPart("nix")
+                        enabled: window.idle(["run", "check:config"])
+                        onClicked: backend.refreshPart("config")
                     }
                 ]
             }

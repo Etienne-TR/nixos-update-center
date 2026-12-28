@@ -158,9 +158,8 @@ class Backend : public QObject {
   Q_INVOKABLE void refreshPrebuildLog();
   // quick : git seulement (démarrage, ouverture, toutes les 5 minutes).
   Q_INVOKABLE void refreshPending(bool quick = false);
-  // Une partie : system, home, config, flake, flatpak, ou un groupe (nix :
-  // config et flake ; all : les trois), décomposé ; une recherche déjà en
-  // cours n'est pas relancée.
+  // Une partie : system, home, config, flake, flatpak, ou all (config, flake
+  // et flatpak, décomposé) ; une recherche déjà en cours n'est pas relancée.
   Q_INVOKABLE void refreshPart(const QString &part);
   Q_INVOKABLE void refreshGenerations();
   Q_INVOKABLE void rollbackSystem(int generation);
