@@ -53,7 +53,9 @@ ClickableRow {
         else if (i.build === "running") lines.push("GitHub Actions : en cours");
         else if (i.build === "success") lines.push("GitHub Actions : réussi");
         if (i.binary === "cached") lines.push("Binaire : prêt (cache ou magasin local)");
-        else if (i.binary === "missing") lines.push("Binaire : dans aucun cache, sera compilé localement");
+        else if (i.binary === "missing") lines.push(i.hasCache
+            ? "Binaire : pas encore dans son cache, serait compilé localement maintenant"
+            : "Binaire : dans aucun cache, sera compilé localement");
         const actions = [];
         const site = "https://github.com/" + (row.repo.owner || "") + "/" + (row.repo.repo || "");
         // Voir d'abord, agir ensuite (action principale près de Fermer).
@@ -129,20 +131,20 @@ ClickableRow {
         ToolTip.text: "Statut des workflows indisponible (réseau ou limite de l'API GitHub)"
     }
     // Pour une version en ligne : le binaire est-il déjà téléchargeable d'un
-    // cache (« build prêt »), ou sera-t-il compilé ici (« à compiler ») ? Tant
-    // qu'un workflow tourne, il peut encore l'envoyer (« build en cours »).
+    // cache (« build prêt ») ? Sinon, seule une entrée qu'un cache sert
+    // d'habitude est signalée (« pas encore en cache ») : attendre évite de
+    // compiler. Sans cache, rien à attendre, donc pas d'étiquette.
     Tag {
-        visible: row.updatable && (row.input.binary === "cached" || row.input.binary === "missing")
-        text: row.input.binary === "cached" ? "build prêt" : row.ci === "running" ? "build en cours" : "à compiler"
+        visible: row.updatable && (row.input.binary === "cached"
+                                   || (row.input.binary === "missing" && row.input.hasCache === true))
+        text: row.input.binary === "cached" ? "build prêt" : "pas encore en cache"
         tinted: row.input.binary === "cached"
         tint: Kirigami.Theme.positiveTextColor
         HoverHandler { id: binaryHover }
         ToolTip.visible: binaryHover.hovered
         ToolTip.text: row.input.binary === "cached"
             ? "Le binaire est téléchargeable depuis un cache : pas de compilation"
-            : row.ci === "running"
-                ? "Le binaire n'est dans aucun cache, et un workflow tourne encore : il peut l'y envoyer"
-                : "Le binaire n'est dans aucun cache : il sera compilé localement"
+            : "Un cache sert d'habitude cette entrée, pas encore cette version : l'adopter maintenant la compilerait ici"
     }
     Label {
         Layout.fillWidth: true

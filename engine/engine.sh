@@ -953,30 +953,61 @@ ci_status() { # propriétaire, dépôt, commit, cache
   echo "$res"
 }
 
-# Le binaire du paquet principal d'une entrée (packages.<système>.default)
-# est-il déjà disponible sans compiler ? "cached" : dans le magasin local ou
-# sur l'un des caches binaires (substituters) ; "missing" : à compiler ;
-# null : pas de paquet principal ou pas de réponse. Le chemin de sortie est
-# gardé en cache (un commit ne change pas), le résultat "cached" aussi ;
+# Chemin de sortie du paquet principal d'une entrée
+# (packages.<système>.default), vide sans paquet principal. Gardé en cache (un
+# commit ne change pas).
+output_path() { # référence de flake, système, cache
+  local key="o:$1" out
+  if ! out=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
+    out=$(timeout 120 nix eval --raw "$1#packages.$2.default.outPath" 2>/dev/null || true)
+    jq --arg k "$key" --arg v "$out" '.[$k] = $v' "$3" | write_json "$3"
+  fi
+  echo "$out"
+}
+
+# Premier cache binaire (substituters) qui a ce chemin ; échec si aucun.
+remote_cache() { # chemin du magasin
+  local hash c
+  hash=$(basename "$1")
+  hash=${hash%%-*}
+  for c in $(nix config show substituters 2>/dev/null); do
+    if curl -fsI --max-time 5 "${c%/}/$hash.narinfo" >/dev/null 2>&1; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+
+# Le binaire du paquet principal d'une entrée est-il déjà disponible sans
+# compiler ? "cached" : dans le magasin local ou sur un cache binaire ;
+# "missing" : à compiler ; null : pas de paquet principal ou pas de réponse.
 # "missing" est revérifié à chaque fois (une requête HEAD par cache), puisque
 # le binaire peut arriver plus tard sur un cache.
 substitutable() { # référence de flake, système, cache
-  local r="$1" key out v c hash
-  key="o:$r"
-  if v=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
-    out=$v
-  else
-    out=$(timeout 120 nix eval --raw "$r#packages.$2.default.outPath" 2>/dev/null || true)
-    jq --arg k "$key" --arg v "$out" '.[$k] = $v' "$3" | write_json "$3"
-  fi
+  local out
+  out=$(output_path "$@")
   [ -n "$out" ] || { echo null; return 0; }
-  if nix path-info "$out" >/dev/null 2>&1; then echo '"cached"'; return 0; fi
-  hash=$(basename "$out")
-  hash=${hash%%-*}
-  for c in $(nix config show substituters 2>/dev/null); do
-    if curl -fsI --max-time 5 "${c%/}/$hash.narinfo" >/dev/null 2>&1; then echo '"cached"'; return 0; fi
+  if nix path-info "$out" >/dev/null 2>&1 || remote_cache "$out" >/dev/null; then
+    echo '"cached"'
+  else
+    echo '"missing"'
+  fi
+}
+
+# Un cache sert-il cette entrée ? Déduit des caches de la machine : true dès
+# qu'une de ses versions y a été trouvée (le magasin local ne compte pas), et
+# retenu ensuite, même si le cache la purge ou prend du retard.
+has_cache() { # source de l'entrée, système, cache, références de flake…
+  local key="s:$1" sys="$2" file="$3" r out c
+  shift 3
+  if jq -e --arg k "$key" '.[$k]' "$file" >/dev/null 2>&1; then echo true; return 0; fi
+  for r in "$@"; do
+    out=$(output_path "$r" "$sys" "$file")
+    if [ -n "$out" ] && c=$(remote_cache "$out"); then
+      jq --arg k "$key" --arg v "$c" '.[$k] = $v' "$file" | write_json "$file"
+      echo true
+      return 0
+    fi
   done
-  echo '"missing"'
+  echo false
 }
 
 # ───────────── entrées directes du flake, et leurs workflows ─────────────
@@ -1070,7 +1101,7 @@ direct_inputs() { # flake.lock, [force]
 # et nombre de commits entre les deux (GitHub).
 # Résultats gardés dans input-cache.json (un commit ne change pas).
 lock_diff() { # ancien, nouveau
-  local json n i type owner repo url from to sys cache fv tv commits build binary
+  local json n i type owner repo url from to sys cache fv tv commits build binary cached_by source refs
   json=$(lock_diff_raw "$1" "$2")
   n=$(jq length <<<"$json")
   [ "$n" -gt 0 ] || { echo "$json" && return; }
@@ -1129,8 +1160,18 @@ lock_diff() { # ancien, nouveau
     [ "$type" != github ] || [ "$to" = - ] || build=$(ci_status "$owner" "$repo" "$to" "$cache")
     binary=null
     [ -z "$tv" ] || [ "$to" = - ] || [ -z "$(ref "$to")" ] || binary=$(substitutable "$(ref "$to")" "$sys" "$cache")
-    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" --argjson b "$build" --argjson bin "$binary" \
-      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c, build: $b, binary: $bin}' <<<"$json")
+    cached_by=false
+    if [ "$binary" != null ]; then
+      case "$type" in
+        github) source="github:$owner/$repo" ;;
+        *) source="git+$url" ;;
+      esac
+      refs=("$(ref "$to")")
+      [ "$from" = - ] || refs+=("$(ref "$from")")
+      cached_by=$(has_cache "$source" "$sys" "$cache" "${refs[@]}")
+    fi
+    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" --argjson b "$build" --argjson bin "$binary" --argjson h "$cached_by" \
+      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c, build: $b, binary: $bin, hasCache: $h}' <<<"$json")
   done
   echo "$json"
 }
