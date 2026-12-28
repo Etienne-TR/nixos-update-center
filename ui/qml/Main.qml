@@ -211,6 +211,9 @@ ApplicationWindow {
             }
         }
     }
+    InputSheet { id: inputSheet }
+    function showInput(entry) { inputSheet.show(entry); }
+    readonly property string openEntry: inputSheet.visible ? inputSheet.entry.name : ""
     function showInfo(title, message, actions) {
         info.title = title;
         info.message = message;

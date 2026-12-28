@@ -421,6 +421,56 @@ void Backend::rollbackInput(const QString &name) {
     refreshPart("flake");
   });
 }
+// Lance un workflow GitHub à la main, puis suit cette seule entrée jusqu'à la
+// fin de l'exécution.
+void Backend::runWorkflow(const QString &name, const QString &owner, const QString &repo, const QString &file) {
+  m_followed.insert(name, QDateTime::currentDateTimeUtc());
+  emit followedChanged();
+  runEngine({"run-workflow", owner, repo, file}, [this, name](int code, const QByteArray &out) {
+    if (code != 0) {
+      m_followed.remove(name);
+      emit followedChanged();
+      emit error(QString::fromUtf8(out).trimmed());
+      return;
+    }
+    if (!m_followTimer.isActive()) {
+      connect(&m_followTimer, &QTimer::timeout, this, &Backend::followStep, Qt::UniqueConnection);
+      m_followTimer.start(10000);
+    }
+    followStep();
+  });
+}
+// Relit chaque entrée suivie. Fini : une exécution postérieure au lancement
+// n'est plus en cours (marge
+// d'une minute pour l'écart d'horloge avec GitHub). Abandon après 30 min.
+void Backend::followStep() {
+  for (const QString &name : m_followed.keys()) {
+    runEngine({"refresh-workflow", name}, [this, name](int, const QByteArray &) {
+      if (!m_followed.contains(name)) return;
+      const QDateTime since = m_followed.value(name);
+      bool done = since.secsTo(QDateTime::currentDateTimeUtc()) > 1800;
+      for (const QVariant &e : readJson(m_state + "/pending.json").value("flakeInputs").toList()) {
+        if (e.toMap().value("name").toString() != name) continue;
+        for (const QVariant &w : e.toMap().value("actions").toMap().value("workflows").toList()) {
+          const QDateTime time = QDateTime::fromString(w.toMap().value("time").toString(), Qt::ISODate);
+          if (time >= since.addSecs(-60) && w.toMap().value("state").toString() != "running") done = true;
+        }
+      }
+      if (done) {
+        m_followed.remove(name);
+        if (m_followed.isEmpty()) m_followTimer.stop();
+        emit followedChanged();
+      }
+      refreshPending(true);
+    });
+  }
+}
+void Backend::refreshWorkflow(const QString &name) {
+  runEngine({"refresh-workflow", name}, [this](int code, const QByteArray &out) {
+    if (code != 0) emit error(QString::fromUtf8(out).trimmed());
+    refreshPending(true);
+  });
+}
 void Backend::unadopt(const QString &name) {
   QStringList args{"unadopt"};
   if (!name.isEmpty()) args << name;

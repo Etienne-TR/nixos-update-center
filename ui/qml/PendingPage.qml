@@ -48,20 +48,46 @@ Item {
         const d = Math.max(1, Math.round((b - a) / 86400));
         return recentDay(b) || (d === 1 ? "1 jour" : d + " jours");
     }
-    function revLabel(input) {
-        if (!input.from) return "nouvelle entrée" + (input.toVersion ? " · " + input.toVersion : "");
-        const parts = [];
-        // Version si elle est connue : « a → b », ou une seule si elle ne
-        // change pas (ou si l'autre est inconnue).
-        if (input.fromVersion && input.toVersion && input.fromVersion !== input.toVersion)
-            parts.push(input.fromVersion + " → " + input.toVersion);
-        else if (input.toVersion || input.fromVersion)
-            parts.push(input.toVersion || input.fromVersion);
-        // « 936 commits (1 jour) » : nombre de commits, puis le retard.
-        const l = lagLabel(input.from.date, input.to.date);
-        const c = input.commits ? input.commits + " commit" + (input.commits > 1 ? "s" : "") : "";
-        if (c || l) parts.push(c && l ? c + " (" + l + ")" : c || "(" + l + ")");
-        return parts.join(" · ");
+    // Version d'une entrée qui change : « a → b » (une seule si elle ne
+    // change pas ou si l'autre est inconnue), à défaut les révisions.
+    // Version de distribution (nixpkgs) sans son hash : la date suffit.
+    function versionLabel(input) {
+        const short = v => (v || "").replace(/^(\d+\.\d+\.\d{8})\.[0-9a-f]+$/, "$1");
+        const from = short(input.fromVersion), to = short(input.toVersion);
+        if (!input.from) return "nouvelle entrée" + (to ? " · " + to : "");
+        if (from && to && from !== to) return from + " → " + to;
+        if (to || from) return to || from;
+        const rev = r => (r || "?").slice(0, 7);
+        return rev(input.from.rev) + " → " + rev(input.to.rev);
+    }
+    // Deuxième ligne d'une carte qui change, au plus court (la plus longue
+    // fixe le nombre de colonnes) : « a → b » (distribution : « 27.05 »
+    // seule), à défaut « N commits ».
+    function cardLabel(input) {
+        const age = sinceLabel(input).replace("depuis ", "");
+        return [cardChange(input), age].filter(x => x).join(" · ");
+    }
+    function cardChange(input) {
+        const release = v => (v || "").replace(/^(\d+\.\d+)\.\d{8}\.[0-9a-f]+$/, "$1");
+        const from = release(input.fromVersion), to = release(input.toVersion);
+        if (from && to && from !== to) return from + " → " + to;
+        if (!input.from) return [to, "nouvelle entrée"].filter(x => x).join(" · ");
+        return input.commits ? input.commits + (input.commits > 1 ? " commits" : " commit") : to || from;
+    }
+    // Sous-titre de la fiche d'une entrée qui change : « 6 nouveaux commits
+    // · depuis 5 jours ».
+    function sheetSubline(input) {
+        if (!input.from) return "nouvelle entrée";
+        const c = input.commits ? input.commits + (input.commits > 1 ? " nouveaux commits" : " nouveau commit") : "";
+        return [c, sinceLabel(input)].filter(x => x).join(" · ");
+    }
+    // Âge de ta version (date de son commit) : « depuis 5 jours ». Le même
+    // repère pour toute entrée à mettre à jour.
+    function sinceLabel(input) {
+        const a = input.from && input.from.date;
+        if (!a) return "";
+        const days = Math.floor(((window.now && Date.now()) / 1000 - a) / 86400);
+        return days < 1 ? "depuis aujourd'hui" : "depuis " + days + (days > 1 ? " jours" : " jour");
     }
     function shortDate(secs) {
         return secs ? new Date(secs * 1000).toLocaleDateString(Qt.locale("fr_FR"), "d MMM yyyy") : "?";
@@ -83,6 +109,19 @@ Item {
         if (input.to.type !== "github" || !input.from || !input.from.rev || !input.to.rev) return "";
         return "https://github.com/" + input.to.owner + "/" + input.to.repo + "/compare/"
             + input.from.rev + "..." + input.to.rev;
+    }
+
+    // Un workflow d'une entrée personnelle tourne (lancé ailleurs) : cette
+    // entrée est relue chaque minute jusqu'à sa fin.
+    Timer {
+        interval: 60000
+        repeat: true
+        running: (page.pending.flakeInputs || []).some(e => e.actions && e.actions.state === "running")
+        onTriggered: {
+            for (const e of page.pending.flakeInputs || [])
+                if (e.actions && e.actions.state === "running" && backend.followed.indexOf(e.name) < 0)
+                    backend.refreshWorkflow(e.name);
+        }
     }
 
     // Titre de liste et ligne d'élément de la carte Configuration.
@@ -198,8 +237,6 @@ Item {
                 }
                 title: "Entrées du flake"
                 subtitle: page.upstream.time ? "vérifiées " + window.when(page.upstream.time) : ""
-                // À adopter (neutre) ; tout adopté, en vert comme l'étiquette
-                // « adoptée » des lignes.
                 badge: online.length > 0 ? online.length + " à adopter"
                      : adopted.length > 0 ? adopted.length + (adopted.length > 1 ? " adoptées" : " adoptée")
                      : ""
@@ -210,21 +247,42 @@ Item {
                     text: "Pas encore recherchées (ou réseau indisponible)"
                     opacity: 0.7
                 }
-                Repeater {
-                    model: confCard.entries
-                    InputRow {
-                        required property var modelData
-                        input: modelData.input
-                        base: modelData.base
-                        own: modelData.base.own === true
-                        actions: modelData.base.actions || null
-                        // Entrée à jour : sa révision et sa date dans flake.lock.
-                        label: modelData.online || modelData.adopted ? page.revLabel(modelData.input)
-                             : modelData.base.rev ? modelData.base.rev.slice(0, 7) + " · " + (page.recentDay(modelData.base.date) || page.shortDate(modelData.base.date)) : ""
-                        url: page.compareUrl(modelData.input)
-                        updatable: modelData.online
-                        adopted: modelData.adopted
-                        status: modelData.online ? "disponible" : modelData.adopted ? "adoptée" : ""
+                // Une carte par entrée, dans l'ordre alphabétique : la couleur
+                // dit l'état. Étirées sur toute la largeur, avec une colonne
+                // de plus dès que la plus longue y tient sans être coupée.
+                GridLayout {
+                    id: grid
+                    property real cardWidth: Kirigami.Units.gridUnit * 8
+                    Layout.fillWidth: true
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                    columnSpacing: Kirigami.Units.largeSpacing
+                    rowSpacing: Kirigami.Units.largeSpacing
+                    uniformCellWidths: true
+                    columns: Math.max(1, Math.floor((width + columnSpacing) / (cardWidth + columnSpacing)))
+                    Repeater {
+                        model: confCard.entries
+                        InputCard {
+                            required property var modelData
+                            readonly property bool moving: modelData.online || modelData.adopted
+                            onImplicitWidthChanged: grid.cardWidth = Math.max(grid.cardWidth, implicitWidth)
+                            Component.onCompleted: grid.cardWidth = Math.max(grid.cardWidth, implicitWidth)
+                            readonly property string since: modelData.base.rev ? page.recentDay(modelData.base.date) || page.shortDate(modelData.base.date) : ""
+                            summary: moving ? page.cardLabel(modelData.input)
+                                   : ["à jour", since].filter(x => x).join(" · ")
+                            input: modelData.input
+                            base: modelData.base
+                            own: modelData.base.own === true
+                            actions: modelData.base.actions || null
+                            // Fiche : version (à défaut, révision), puis ce
+                            // qui est nouveau ou « à jour ».
+                            headline: moving ? page.versionLabel(modelData.input)
+                                    : (modelData.base.rev || "?").slice(0, 7)
+                            subline: modelData.online ? page.sheetSubline(modelData.input)
+                                   : modelData.adopted ? "adoptée, pas encore installée" : summary
+                            url: moving ? page.compareUrl(modelData.input) : ""
+                            updatable: modelData.online
+                            adopted: modelData.adopted
+                        }
                     }
                 }
                 actions: [

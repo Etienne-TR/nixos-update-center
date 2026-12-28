@@ -915,44 +915,6 @@ lock_diff_raw() { # ancien, nouveau
                  url: (.to.url // null)} } ]'
 }
 
-# État des GitHub Actions d'un commit : "failure" si la dernière exécution
-# d'un workflow a échoué, "running" si l'une est en cours, "success" sinon,
-# null sans exécution ou sans réponse. Gardé en cache une fois terminé ;
-# un échec de requête n'est pas retenté avant 15 min.
-ci_status() { # propriétaire, dépôt, commit, cache
-  local key="ci:$1/$2/$3" v tried res
-  if v=$(jq -e --arg k "$key" '.[$k]' "$4" 2>/dev/null) && [ "$v" != null ]; then
-    echo "$v"
-    return 0
-  fi
-  tried=$(jq -r --arg k "t:$key" '.[$k] // 0' "$4" 2>/dev/null || echo 0)
-  if [ $(($(now) - tried)) -lt 900 ]; then
-    # Dernier état connu (échec, en cours) gardé jusqu'à la prochaine requête.
-    jq -c --arg k "r:$key" '.[$k] // null' "$4" 2>/dev/null || echo null
-    return 0
-  fi
-  res=$(curl -fsS --max-time 10 "https://api.github.com/repos/$1/$2/actions/runs?head_sha=$3&per_page=30" 2>/dev/null |
-    jq -c '[.workflow_runs[]?] | group_by(.workflow_id) | map(max_by(.run_number))
-      | if length == 0 then null
-        elif any(.[]; .status != "completed") then "running"
-        elif any(.[]; .conclusion | IN("failure", "timed_out", "startup_failure")) then "failure"
-        else "success" end' 2>/dev/null) || res=""
-  if [ -z "$res" ]; then
-    jq --arg k "t:$key" --argjson t "$(now)" '.[$k] = $t' "$4" | write_json "$4"
-    echo null
-    return 0
-  fi
-  # Réussi : définitif. Échec (relance possible), en cours ou sans exécution :
-  # à revoir dans 15 min.
-  if [ "$res" = '"success"' ]; then
-    jq --arg k "$key" --argjson v "$res" '.[$k] = $v' "$4" | write_json "$4"
-  else
-    jq --arg k "t:$key" --arg r "r:$key" --argjson t "$(now)" --argjson v "$res" \
-      '.[$k] = $t | .[$r] = $v' "$4" | write_json "$4"
-  fi
-  echo "$res"
-}
-
 # Chemin de sortie du paquet principal d'une entrée
 # (packages.<système>.default), vide sans paquet principal. Gardé en cache (un
 # commit ne change pas).
@@ -992,22 +954,21 @@ substitutable() { # référence de flake, système, cache
   fi
 }
 
-# Un cache sert-il cette entrée ? Déduit des caches de la machine : true dès
-# qu'une de ses versions y a été trouvée (le magasin local ne compte pas), et
-# retenu ensuite, même si le cache la purge ou prend du retard.
+# Quel cache sert cette entrée ? Déduit des caches de la machine : le premier
+# où une de ses versions a été trouvée (le magasin local ne compte pas),
+# retenu ensuite, même si le cache la purge ou prend du retard. Vide si aucun.
 has_cache() { # source de l'entrée, système, cache, références de flake…
   local key="s:$1" sys="$2" file="$3" r out c
   shift 3
-  if jq -e --arg k "$key" '.[$k]' "$file" >/dev/null 2>&1; then echo true; return 0; fi
+  if jq -er --arg k "$key" '.[$k] // empty' "$file" 2>/dev/null; then return 0; fi
   for r in "$@"; do
     out=$(output_path "$r" "$sys" "$file")
     if [ -n "$out" ] && c=$(remote_cache "$out"); then
       jq --arg k "$key" --arg v "$c" '.[$k] = $v' "$file" | write_json "$file"
-      echo true
+      echo "$c"
       return 0
     fi
   done
-  echo false
 }
 
 # ───────────── entrées directes du flake, et leurs workflows ─────────────
@@ -1023,6 +984,56 @@ github_api() { # chemin de l'API
   else
     curl -fsS --connect-timeout 3 --max-time 10 "https://api.github.com/$1"
   fi
+}
+
+# Le workflow accepte-t-il un lancement manuel (workflow_dispatch) ? Lu dans
+# son fichier, gardé 1 h.
+dispatchable() { # propriétaire, dépôt, chemin du fichier, cache
+  local key="d:$1/$2/$3" t yes=false
+  t=$(jq -r --arg k "t:$key" '.[$k] // 0' "$4" 2>/dev/null || echo 0)
+  if [ $(($(now) - t)) -lt 3600 ]; then
+    jq -r --arg k "$key" '.[$k] // false' "$4"
+    return 0
+  fi
+  if github_api "repos/$1/$2/contents/$3" 2>/dev/null | jq -r '.content // empty' 2>/dev/null |
+    base64 -d 2>/dev/null | grep -qE '^[^#]*\bworkflow_dispatch\b'; then yes=true; fi
+  jq --arg k "$key" --argjson v "$yes" --argjson t "$(now)" '.[$k] = $v | .["t:" + $k] = $t' "$4" | write_json "$4"
+  echo "$yes"
+}
+
+# Lance un workflow à la main sur la branche par défaut du dépôt (jeton de
+# github_api, qui doit pouvoir écrire les Actions).
+cmd_run_workflow() { # propriétaire, dépôt, fichier du workflow
+  local tok="${GITHUB_TOKEN:-}" branch cache="$state/input-cache.json"
+  [[ "${1:-}" =~ ^[A-Za-z0-9_.-]+$ && "${2:-}" =~ ^[A-Za-z0-9_.-]+$ && "${3:-}" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] ||
+    die "usage : run-workflow propriétaire dépôt fichier.yml"
+  [ -n "$tok" ] || tok=$(gh auth token 2>/dev/null || true)
+  [ -n "$tok" ] || die "Lancer un workflow demande un jeton GitHub (gh auth login, ou GITHUB_TOKEN)."
+  branch=$(github_api "repos/$1/$2" | jq -r '.default_branch // empty')
+  [ -n "$branch" ] || die "branche par défaut de $1/$2 introuvable"
+  printf 'Authorization: Bearer %s\n' "$tok" | curl -fsS --connect-timeout 3 --max-time 10 -H @- -X POST \
+    -d "$(jq -n --arg r "$branch" '{ref: $r}')" "https://api.github.com/repos/$1/$2/actions/workflows/$3/dispatches" ||
+    die "GitHub a refusé de lancer $3 sur $1/$2."
+  # GitHub met quelques secondes à créer l'exécution ; l'état est relu ensuite.
+  sleep 4
+}
+
+# Relit l'état des workflows d'une seule entrée personnelle et le met dans
+# pending.json, sans refaire la recherche.
+cmd_refresh_workflow() { # entrée
+  local n="${1:?}" file="$state/pending.json" cache="$state/input-cache.json" owner repo v
+  [ -s "$file" ] || return 0
+  [ -s "$cache" ] || echo '{}' >"$cache"
+  IFS=$'\t' read -r owner repo < <(jq -r --arg n "$n" \
+    '[.flakeInputs[]? | select(.name == $n and .own)][0] | [.owner // "-", .repo // "-"] | @tsv' "$file")
+  [ "$owner" != - ] || return 0
+  v=$(repo_actions "$owner" "$repo" "$cache" force)
+  exec 9>"$state/pending-write.lock"
+  flock 9
+  # shellcheck disable=SC2016 # variables de jq
+  jq --arg n "$n" --argjson v "${v:-null}" '.flakeInputs |= map(if .name == $n then .actions = $v else . end)' "$file" |
+    write_json "$file"
+  flock -u 9
 }
 
 # Workflows d'un dépôt sur sa branche par défaut : la dernière exécution de
@@ -1046,7 +1057,7 @@ repo_actions() { # propriétaire, dépôt, cache, force
   if [ -n "$branch" ]; then
     res=$(github_api "repos/$1/$2/actions/runs?branch=$branch&per_page=50" 2>/dev/null |
       jq -c '[.workflow_runs[]?] | group_by(.workflow_id) | map(max_by(.run_number))
-        | map({name, time: .updated_at, url: .html_url,
+        | map({name, path, time: .updated_at, url: .html_url,
                state: (if .status != "completed" then "running"
                        elif (.conclusion | IN("failure", "timed_out", "startup_failure")) then "failure"
                        elif .conclusion == "success" then "success" else "other" end)})
@@ -1060,6 +1071,11 @@ repo_actions() { # propriétaire, dépôt, cache, force
     jq -c '.v' <<<"$ent"
     return 0
   fi
+  local p
+  while IFS= read -r p; do
+    res=$(jq -c --arg p "$p" --argjson d "$(dispatchable "$1" "$2" "$p" "$3" </dev/null)" \
+      '.workflows |= map(if .path == $p then . + {dispatch: $d} else . end)' <<<"$res")
+  done < <(jq -r '.workflows[].path // empty' <<<"$res")
   jq --arg k "$key" --argjson t "$(now)" --argjson v "$res" '.[$k] = {t: $t, v: $v}' "$3" | write_json "$3"
   echo "$res"
 }
@@ -1092,7 +1108,52 @@ direct_inputs() { # flake.lock, [force]
   while IFS=$'\t' read -r n o r; do
     acts=$(jq -c --arg n "$n" --argjson a "$(repo_actions "$o" "$r" "$cache" "$force")" '.[$n] = $a' <<<"$acts")
   done < <(jq -r '.[] | select(.own) | [.name, .owner, .repo] | @tsv' <<<"$list")
-  jq -c --argjson a "$acts" 'map(. + {actions: ($a[.name] // null)})' <<<"$list"
+  # Cache qui sert chaque entrée, à jour comprise (voir has_cache). Sans
+  # réponse, pas de nouvel essai avant 1 h pour cette révision.
+  local caches='{}' sys rev c miss
+  sys=$(uname -m)-linux
+  while IFS=$'\t' read -r n o r rev; do
+    miss="n:github:$o/$r/$rev"
+    [ $(($(now) - $(jq -r --arg k "$miss" '.[$k] // 0' "$cache" 2>/dev/null || echo 0))) -ge 3600 ] ||
+      [ -n "$(jq -r --arg k "s:github:$o/$r" '.[$k] // empty' "$cache" 2>/dev/null)" ] || continue
+    c=$(has_cache "github:$o/$r" "$sys" "$cache" "github:$o/$r/$rev" </dev/null)
+    if [ -n "$c" ]; then
+      caches=$(jq -c --arg n "$n" --arg c "$c" '.[$n] = $c' <<<"$caches")
+    else
+      jq --arg k "$miss" --argjson t "$(now)" '.[$k] = $t' "$cache" | write_json "$cache"
+    fi
+  done < <(jq -r '.[] | select(.type == "github" and .rev) | [.name, .owner, .repo, .rev] | @tsv' <<<"$list")
+  jq -c --argjson a "$acts" --argjson c "$caches" 'map(. + {actions: ($a[.name] // null), cache: ($c[.name] // null)})' <<<"$list"
+}
+
+# Commits entre deux révisions (GitHub), en JSON : {n: leur nombre, s: les
+# titres des 3 derniers, fusions exclues}, ou {} sans réponse. Gardé en
+# cache ; un échec n'est pas retenté avant 1 h.
+compare_commits() { # propriétaire, dépôt, ancien, nouveau, cache
+  local key="l:$1/$2/$3...$4" path="repos/$1/$2/compare/$3...$4" v tried res n
+  if v=$(jq -ce --arg k "$key" '.[$k] // empty' "$5" 2>/dev/null); then
+    echo "$v"
+    return 0
+  fi
+  tried=$(jq -r --arg k "t:$key" '.[$k] // 0' "$5" 2>/dev/null || echo 0)
+  if [ $(($(now) - tried)) -lt 3600 ]; then echo '{}'; return 0; fi
+  res=$(github_api "$path?per_page=100" 2>/dev/null) || res=""
+  n=$(jq '.ahead_by // empty' <<<"$res" 2>/dev/null || true)
+  # La réponse va du plus ancien au plus récent : les derniers commits sont
+  # sur la dernière page.
+  if [ -n "$n" ] && [ "$n" -gt 100 ]; then
+    res=$(github_api "$path?per_page=100&page=$(((n + 99) / 100))" 2>/dev/null) || res=""
+  fi
+  v=""
+  [ -z "$n" ] || v=$(jq -ce --argjson n "$n" '{n: $n, s: ([.commits[] | select((.parents | length) < 2)
+    | .commit.message | split("\n")[0]] | reverse | .[:3])}' <<<"$res" 2>/dev/null || true)
+  if [ -z "$v" ]; then
+    jq --arg k "t:$key" --argjson t "$(now)" '.[$k] = $t' "$5" | write_json "$5"
+    echo '{}'
+    return 0
+  fi
+  jq --arg k "$key" --argjson v "$v" '.[$k] = $v' "$5" | write_json "$5"
+  echo "$v"
 }
 
 # Entrées du flake changées, avec ce qui parle plus qu'un commit : version du
@@ -1101,7 +1162,7 @@ direct_inputs() { # flake.lock, [force]
 # et nombre de commits entre les deux (GitHub).
 # Résultats gardés dans input-cache.json (un commit ne change pas).
 lock_diff() { # ancien, nouveau
-  local json n i type owner repo url from to sys cache fv tv commits build binary cached_by source refs
+  local json n i type owner repo url from to sys cache fv tv commits binary cached_by url_of_cache in_store source refs compare subjects
   json=$(lock_diff_raw "$1" "$2")
   n=$(jq length <<<"$json")
   [ "$n" -gt 0 ] || { echo "$json" && return; }
@@ -1138,29 +1199,15 @@ lock_diff() { # ancien, nouveau
     fv=$(version "$from")
     tv=$(version "$to")
     commits=null
+    subjects='[]'
     if [ "$type" = github ] && [ "$from" != - ] && [ "$to" != - ]; then
-      local key="c:$owner/$repo/$from...$to"
-      # Échec (réseau, limite de GitHub) : pas de nouvel essai avant 1 h.
-      local tried
-      tried=$(jq -r --arg k "t:$key" '.[$k] // 0' "$cache" 2>/dev/null || echo 0)
-      if ! commits=$(jq -e --arg k "$key" '.[$k]' "$cache" 2>/dev/null) && [ $(($(now) - tried)) -lt 3600 ]; then
-        commits=null
-      elif [ "$commits" = "" ] || [ "$commits" = null ]; then
-        commits=$(curl -fsS --max-time 10 "https://api.github.com/repos/$owner/$repo/compare/$from...$to" 2>/dev/null |
-          jq '.ahead_by // null' 2>/dev/null || echo null)
-        [ -n "$commits" ] || commits=null
-        if [ "$commits" = null ]; then
-          jq --arg k "t:$key" --argjson t "$(now)" '.[$k] = $t' "$cache" | write_json "$cache"
-        else
-          jq --arg k "$key" --argjson c "$commits" '.[$k] = $c' "$cache" | write_json "$cache"
-        fi
-      fi
+      compare=$(compare_commits "$owner" "$repo" "$from" "$to" "$cache")
+      commits=$(jq '.n // null' <<<"$compare")
+      subjects=$(jq -c '.s // []' <<<"$compare")
     fi
-    build=null
-    [ "$type" != github ] || [ "$to" = - ] || build=$(ci_status "$owner" "$repo" "$to" "$cache")
     binary=null
     [ -z "$tv" ] || [ "$to" = - ] || [ -z "$(ref "$to")" ] || binary=$(substitutable "$(ref "$to")" "$sys" "$cache")
-    cached_by=false
+    cached_by=""
     if [ "$binary" != null ]; then
       case "$type" in
         github) source="github:$owner/$repo" ;;
@@ -1170,8 +1217,19 @@ lock_diff() { # ancien, nouveau
       [ "$from" = - ] || refs+=("$(ref "$from")")
       cached_by=$(has_cache "$source" "$sys" "$cache" "${refs[@]}")
     fi
-    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" --argjson b "$build" --argjson bin "$binary" --argjson h "$cached_by" \
-      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c, build: $b, binary: $bin, hasCache: $h}' <<<"$json")
+    # Déjà construit sur la machine (magasin local), ou seulement sur un cache ?
+    in_store=false
+    if [ "$binary" = '"cached"' ] && nix path-info "$(output_path "$(ref "$to")" "$sys" "$cache")" >/dev/null 2>&1; then
+      in_store=true
+    fi
+    # Cache nommé par l'interface : celui qui a cette version (vide si elle
+    # n'est que sur la machine), sinon celui qui sert l'entrée.
+    url_of_cache=$cached_by
+    if [ "$binary" = '"cached"' ]; then
+      url_of_cache=$(remote_cache "$(output_path "$(ref "$to")" "$sys" "$cache")") || url_of_cache=""
+    fi
+    json=$(jq --argjson i "$i" --arg fv "$fv" --arg tv "$tv" --argjson c "$commits" --argjson bin "$binary" --arg h "$cached_by" --arg u "$url_of_cache" --argjson s "$subjects" --argjson l "$in_store" \
+      '.[$i] += {fromVersion: (if $fv == "" then null else $fv end), toVersion: (if $tv == "" then null else $tv end), commits: $c, binary: $bin, hasCache: ($h != ""), cache: (if $u == "" then null else $u end), subjects: $s, local: $l}' <<<"$json")
   done
   echo "$json"
 }
@@ -1870,19 +1928,24 @@ start_flatpak_download() {
 
 # --flake : adopter d'abord toutes les nouvelles versions des entrées (une
 # exécution, comme la routine), puis préparer avec le flake.lock obtenu.
-cmd_start_prebuild() { # [--flake] [--nix | --flatpak] : une seule des deux préparations
-  local nix=1 fp=1 adopt=""
+# --input NOM : de même pour cette seule entrée.
+cmd_start_prebuild() { # [--flake | --input NOM] [--nix | --flatpak] : une seule des deux préparations
+  local nix=1 fp=1 adopt=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --nix) fp="" ;;
       --flatpak) nix="" ;;
-      --flake) adopt=1 ;;
+      --flake) adopt=(flake) ;;
+      --input)
+        adopt=(--input "${2:?}")
+        shift
+        ;;
       *) die "option inconnue : $1" ;;
     esac
     shift
   done
-  if [ -n "$adopt" ] && ! "$NAME" install flake; then
-    notify dialog-warning-symbolic "Mise à jour du système" "L'adoption des nouvelles versions a échoué : préparation annulée."
+  if [ "${#adopt[@]}" -gt 0 ] && ! "$NAME" install "${adopt[@]}"; then
+    notify dialog-warning-symbolic "Mise à jour du système" "L'adoption a échoué : préparation annulée."
     return 1
   fi
   if [ -n "$nix" ]; then
@@ -2043,6 +2106,8 @@ case "$cmd" in
   start-prebuild) cmd_start_prebuild "$@" ;;
   stop-prebuild) cmd_stop_prebuild ;;
   unadopt) cmd_unadopt "$@" ;;
+  run-workflow) cmd_run_workflow "$@" ;;
+  refresh-workflow) cmd_refresh_workflow "$@" ;;
   rollback-input) cmd_rollback_input "$@" ;;
   git-add) cmd_git_add "$@" ;;
   slow) cmd_slow ;;

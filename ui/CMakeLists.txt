@@ -25,7 +25,8 @@ qt_add_qml_module(${APP_NAME}-ui
     qml/GenerationsPage.qml
     qml/SettingsPage.qml
     qml/RunProgress.qml
-    qml/InputRow.qml
+    qml/InputCard.qml
+    qml/InputSheet.qml
     qml/MenuEntry.qml
     qml/LineMenu.qml
     qml/SegmentedToggle.qml

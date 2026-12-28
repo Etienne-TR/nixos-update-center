@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QObject>
 #include <QString>
+#include <QSysInfo>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -30,6 +31,8 @@ class Backend : public QObject {
   Q_PROPERTY(QVariantMap prebuild READ prebuild NOTIFY prebuildChanged)
   Q_PROPERTY(QVariantMap prebuildResult READ prebuildResult NOTIFY prebuildChanged)
   Q_PROPERTY(QVariantMap pending READ pending NOTIFY pendingChanged)
+  // Entrées dont un workflow lancé d'ici n'est pas fini.
+  Q_PROPERTY(QStringList followed READ followed NOTIFY followedChanged)
   Q_PROPERTY(bool pendingBusy READ pendingBusy NOTIFY pendingChanged)
   // Vérification en cours de type rapide (git seulement, moins d'une seconde).
   Q_PROPERTY(bool pendingQuick READ pendingQuick NOTIFY pendingChanged)
@@ -56,6 +59,8 @@ class Backend : public QObject {
   // bandeau) ; le tray le reprend.
   Q_PROPERTY(QString activeLabel READ activeLabel WRITE setActiveLabel NOTIFY summaryChanged)
   Q_PROPERTY(QString title READ title CONSTANT)
+  // Nom de cette machine.
+  Q_PROPERTY(QString host READ host CONSTANT)
   // Réglages effectifs de la routine (config.json, puis settings.json).
   Q_PROPERTY(QVariantMap routine READ routine NOTIFY routineChanged)
   // Versions encore disponibles sur le dépôt, par ref Flatpak :
@@ -75,6 +80,8 @@ class Backend : public QObject {
   QVariantMap prebuild() const { return m_prebuild; }
   QVariantMap prebuildResult() const { return m_prebuildResult; }
   QVariantMap pending() const { return m_pending; }
+  QString host() const { return QSysInfo::machineHostName(); }
+  QStringList followed() const { return m_followed.keys(); }
   bool pendingBusy() const { return !m_pendingParts.isEmpty(); }
   // Seulement des vérifications rapides en cours.
   bool pendingQuick() const { return m_pendingParts == QStringList{"quick"}; }
@@ -122,6 +129,8 @@ class Backend : public QObject {
   Q_INVOKABLE void updateInput(const QString &name);
   // Une entrée ramenée à sa révision précédente (à installer).
   Q_INVOKABLE void rollbackInput(const QString &name);
+  Q_INVOKABLE void runWorkflow(const QString &name, const QString &owner, const QString &repo, const QString &file);
+  Q_INVOKABLE void refreshWorkflow(const QString &name);
   // Annule les adoptions pas encore installées (flake.lock committé) :
   // toutes, ou une seule entrée.
   Q_INVOKABLE void unadopt(const QString &name = {});
@@ -155,6 +164,7 @@ class Backend : public QObject {
   Q_INVOKABLE QString formatBytes(double bytes) const;
 
  signals:
+  void followedChanged();
   void runChanged();
   void flatpakRunChanged();
   void checkLogChanged();
@@ -187,6 +197,10 @@ class Backend : public QObject {
   void notify(const QString &icon, const QString &title, const QString &body) const;
 
   QString m_state, m_engine;
+  // Entrée → heure du lancement, et relecture de ces entrées.
+  QHash<QString, QDateTime> m_followed;
+  QTimer m_followTimer;
+  void followStep();
   QTimer m_timer;
   QVariantMap m_routine;
   QVariantMap m_flatpakAvailable;

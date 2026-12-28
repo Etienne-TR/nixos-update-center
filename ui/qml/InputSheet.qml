@@ -1,0 +1,194 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+// Fiche d'une entrée du flake : ce qui change (version, retard), l'état des
+// workflows et du binaire, les derniers commits, puis les actions. Fermée par
+// ✕, Échap ou un clic à côté.
+Dialog {
+    id: sheet
+    // Instantané de la carte cliquée (elle est recréée à chaque recherche) :
+    // { name, headline, subline, facts: [{label, text, color, url, link, launch}],
+    //   changes, updatable, adopted, rollback (null hors GitHub) }.
+    property var entry: ({})
+    function show(e) { entry = e; open(); }
+    function act(run) { close(); run(); }
+
+    x: Math.round((parent.width - width) / 2)
+    // Même hauteur de départ que les autres fiches.
+    y: Math.round(parent.height * 0.22)
+    modal: true
+    width: Math.min(Math.max(window.dialogWidth, contentItem.implicitWidth + leftPadding + rightPadding),
+                    parent.width - Kirigami.Units.largeSpacing * 2)
+    padding: Kirigami.Units.largeSpacing * 2
+
+    component Link: AbstractButton {
+        id: link
+        hoverEnabled: true
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        property color tint: Kirigami.Theme.linkColor
+        contentItem: Label {
+            text: link.text
+            color: link.tint
+            font.underline: link.hovered || link.visualFocus
+            opacity: link.enabled ? 1 : 0.4
+        }
+    }
+    contentItem: ColumnLayout {
+        spacing: Kirigami.Units.smallSpacing
+        RowLayout {
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                opacity: 0.7
+                text: sheet.entry.name || ""
+            }
+            IconAction {
+                iconName: "window-close-symbolic"
+                onClicked: sheet.close()
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            font.weight: 650
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.35
+            text: sheet.entry.headline || ""
+        }
+        RowLayout {
+            spacing: Kirigami.Units.largeSpacing * 2
+            Label {
+                visible: text.length > 0
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                opacity: 0.7
+                text: sheet.entry.subline || ""
+            }
+            Link {
+                visible: !!sheet.entry.changes
+                text: "Voir les changements ↗"
+                onClicked: Qt.openUrlExternally(sheet.entry.changes)
+            }
+        }
+        // Workflows et binaire : « nom : état », en deux colonnes.
+        GridLayout {
+            visible: (sheet.entry.facts || []).length > 0
+            Layout.topMargin: Kirigami.Units.largeSpacing
+            columns: 2
+            columnSpacing: Kirigami.Units.largeSpacing * 2
+            rowSpacing: Kirigami.Units.smallSpacing / 2
+            Repeater {
+                model: sheet.entry.facts || []
+                Label {
+                    required property var modelData
+                    required property int index
+                    Layout.row: index
+                    Layout.column: 0
+                    opacity: 0.6
+                    text: modelData.label
+                }
+            }
+            Repeater {
+                model: sheet.entry.facts || []
+                RowLayout {
+                    id: fact
+                    required property var modelData
+                    required property int index
+                    Layout.row: index
+                    Layout.column: 1
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing * 2
+                    Label {
+                        // Un long titre de commit est coupé, sans élargir la
+                        // fiche.
+                        Layout.maximumWidth: window.dialogWidth * 0.75
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        color: fact.modelData.color
+                        text: fact.modelData.text
+                    }
+                    Link {
+                        visible: !!fact.modelData.url
+                        text: (fact.modelData.link || "") + " ↗"
+                        onClicked: Qt.openUrlExternally(fact.modelData.url)
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+            // Actions sur le workflow (des boutons : elles agissent, les liens
+            // ouvrent une page).
+            RowLayout {
+                id: workflow
+                readonly property var fact: (sheet.entry.facts || []).find(f => !!f.refresh) || null
+                visible: fact !== null
+                // Sous la valeur de la dernière ligne (le workflow).
+                Layout.row: (sheet.entry.facts || []).length
+                Layout.column: 1
+                Layout.topMargin: Kirigami.Units.smallSpacing
+                spacing: Kirigami.Units.smallSpacing
+                FlatButton {
+                    text: "Actualiser"
+                    onClicked: { backend.refreshWorkflow(workflow.fact.refresh); }
+                }
+                FlatButton {
+                    visible: !!(workflow.fact && workflow.fact.launch)
+                    text: "Relancer"
+                    onClicked: { backend.runWorkflow(...workflow.fact.launch); }
+                }
+            }
+        }
+        RowLayout {
+            Layout.topMargin: Kirigami.Units.largeSpacing * 2
+            spacing: Kirigami.Units.smallSpacing
+            FlatButton {
+                visible: !!sheet.entry.rollback
+                text: "Revenir à la version précédente"
+                enabled: window.idle(["run", "prebuild"])
+                onClicked: sheet.act(sheet.entry.rollback)
+            }
+            Item { Layout.fillWidth: true }
+            FlatButton {
+                visible: sheet.entry.adopted === true
+                text: "Annuler l'adoption"
+                enabled: window.idle(["run", "prebuild"])
+                onClicked: sheet.act(() => backend.unadopt(sheet.entry.name))
+            }
+            // Un seul bouton : le geste courant, les variantes dans le menu
+            // de la flèche (comme dans l'onglet).
+            SplitButton {
+                visible: sheet.entry.updatable === true
+                highlighted: true
+                iconName: "media-playback-start-symbolic"
+                text: "Adopter et installer"
+                mainEnabled: window.idle(["run", "prebuild"])
+                // Installer emporte aussi ce qui attend déjà (config, adoptions).
+                onClicked: sheet.act(() => backend.startUpdate(["--input", sheet.entry.name, "system", "home"]))
+                MenuEntry {
+                    text: "Adopter"
+                    enabled: window.idle(["run"])
+                    reason: "action en cours"
+                    onTriggered: sheet.act(() => backend.updateInput(sheet.entry.name))
+                }
+                MenuEntry {
+                    text: "Adopter et préparer"
+                    enabled: window.idle(["run", "prebuild"])
+                    reason: "action en cours"
+                    onTriggered: sheet.act(() => backend.startPrebuild(["--input", sheet.entry.name, "--nix"]))
+                }
+            }
+            // Déjà adoptée, sans version plus récente : reste à installer.
+            FlatButton {
+                visible: sheet.entry.adopted === true && sheet.entry.updatable !== true
+                highlighted: true
+                icon.name: "media-playback-start-symbolic"
+                text: "Installer"
+                enabled: window.idle(["run", "prebuild"])
+                onClicked: sheet.act(() => backend.startUpdate(["system", "home"]))
+            }
+        }
+    }
+}
