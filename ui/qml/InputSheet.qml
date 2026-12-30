@@ -43,14 +43,24 @@ Dialog {
     }
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
+        // Nom de l'entrée, suivi de l'indicateur d'une action en cours (le même
+        // que sur sa carte).
         RowLayout {
+            spacing: Kirigami.Units.smallSpacing
             Label {
-                Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
                 opacity: 0.7
                 text: sheet.entry.name || ""
             }
+            BusyIndicator {
+                visible: sheet.working
+                running: visible
+                padding: 0
+                implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.6)
+                implicitHeight: implicitWidth
+            }
+            Item { Layout.fillWidth: true }
         }
         Label {
             Layout.fillWidth: true

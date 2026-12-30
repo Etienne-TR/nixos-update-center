@@ -48,6 +48,10 @@ Item {
     readonly property bool working: backend.busy.indexOf(input.name) >= 0
         || (backend.busy.indexOf("*online") >= 0 && updatable)
         || (backend.busy.indexOf("*adopted") >= 0 && adopted) || (adopted && installing)
+    // Fond gris : l'état visé par l'action en cours, sans attendre sa fin.
+    readonly property bool filled: backend.busy.indexOf("*adopted") >= 0 ? false
+        : backend.busy.indexOf("*online") >= 0 && updatable ? true
+        : backend.adopting[input.name] !== undefined ? backend.adopting[input.name] : adopted
     onWorkingChanged: if (window && window.openEntry === input.name) Qt.callLater(row.clicked)
     // Construction de cette entrée en cours ici (préparation ou mise à jour),
     // d'après le nom des paquets en cours (« nom-version », ou « nom_version »
@@ -152,9 +156,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: window.cornerRadius * 2
-        color: Qt.alpha(Kirigami.Theme.textColor, row.adopted ? 0.09 : 0)
+        color: Qt.alpha(Kirigami.Theme.textColor, row.filled ? 0.09 : 0)
         border.width: 1
-        border.color: Qt.alpha(Kirigami.Theme.textColor, mouse.containsMouse ? 0.4 : row.adopted ? 0.22 : 0.12)
+        border.color: Qt.alpha(Kirigami.Theme.textColor, mouse.containsMouse ? 0.4 : row.filled ? 0.22 : 0.12)
     }
     ColumnLayout {
         id: column

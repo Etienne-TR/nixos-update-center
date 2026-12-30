@@ -304,26 +304,33 @@ void Backend::updateSummary() {
   }
 }
 
+// Entrées qu'une exécution va adopter : occupées, et affichées adoptées,
+// jusqu'à sa fin.
+void Backend::holdAdoption(const QStringList &names) {
+  if (names.isEmpty()) return;
+  for (const QString &name : names) {
+    if (!name.startsWith('*')) m_adopting.insert(name, true);
+    hold(name);
+    m_awaitingRun.append(name);
+  }
+  emit busyChanged();
+  // Jamais démarrée (refusée) : ne pas rester occupé.
+  QTimer::singleShot(20000, this, [this, names] {
+    if (runActive()) return;
+    for (const QString &name : names)
+      if (m_awaitingRun.contains(name)) settle(name);
+  });
+}
+
 void Backend::startRun(const QStringList &args) {
-  // Entrées qu'elle adopte : occupées jusqu'à sa fin.
-  QStringList names;
   if (args.value(0) == "install") {
+    QStringList names;
     for (int i = args.indexOf("--input"); i >= 0; i = args.indexOf("--input", i + 1))
       names << args.value(i + 1);
     // Toutes les versions en ligne (« Tout adopter »).
     if (args.contains("flake")) names << QStringLiteral("*online");
+    holdAdoption(names);
   }
-  for (const QString &name : names) {
-    hold(name);
-    m_awaitingRun.append(name);
-  }
-  // Jamais démarrée (refusée) : ne pas rester occupé.
-  if (!names.isEmpty())
-    QTimer::singleShot(20000, this, [this, names] {
-      if (runActive()) return;
-      for (const QString &name : names)
-        if (m_awaitingRun.contains(name)) settle(name);
-    });
   // Une vérification Nix en cours évaluerait la même config que la mise à
   // jour, en parallèle et pour rien (elle est refaite à la fin) : arrêtée.
   // Celle des Flatpaks (indépendante) et la rapide (git) continuent.
@@ -435,6 +442,7 @@ void Backend::updateInput(const QString &name) { startUpdate({"--input", name});
 // Une entrée ramenée à sa révision précédente (flake.lock seul change, comme
 // une adoption : reste à installer).
 void Backend::rollbackInput(const QString &name, bool install) {
+  m_adopting.insert(name, true);
   hold(name);
   runEngine({"rollback-input", name}, [this, name, install](int code, const QByteArray &out) {
     if (code != 0) {
@@ -525,6 +533,7 @@ void Backend::unadopt(const QString &name) {
   if (!name.isEmpty()) args << name;
   // Sans nom : toutes les entrées adoptées.
   const QString held = name.isEmpty() ? QStringLiteral("*adopted") : name;
+  if (!name.isEmpty()) m_adopting.insert(name, false);
   hold(held);
   runEngine(args, [this, held](int code, const QByteArray &out) {
     if (code != 0) emit error(QString::fromUtf8(out).trimmed());
@@ -542,7 +551,13 @@ void Backend::gitAdd(const QStringList &paths) {
 }
 
 void Backend::stopRun() { QProcess::startDetached(QStringLiteral(APP_NAME), {"stop", "config"}); }
-void Backend::startPrebuild(const QStringList &args) { engine(QStringList{"start-prebuild"} + args); }
+void Backend::startPrebuild(const QStringList &args) {
+  // « Adopter et préparer » : le moteur adopte d'abord, par une exécution.
+  const int i = args.indexOf("--input");
+  if (i >= 0) holdAdoption({args.value(i + 1)});
+  if (args.contains("--flake")) holdAdoption({QStringLiteral("*online")});
+  engine(QStringList{"start-prebuild"} + args);
+}
 void Backend::stopPrebuild() { engine({"stop-prebuild"}); }
 void Backend::boostPrebuild(bool boost) { engine({boost ? "boost" : "slow"}); }
 void Backend::pausePrebuild(bool paused) { engine({paused ? "pause-prebuild" : "resume-prebuild"}); }
@@ -624,7 +639,10 @@ void Backend::runPending(const QStringList &args) {
       m_pendingParts.removeOne(key);
       emit pendingChanged();
       if (key == "quick") {
-        for (const QString &name : std::as_const(m_releasing)) m_busy.removeOne(name);
+        for (const QString &name : std::as_const(m_releasing)) {
+          m_busy.removeOne(name);
+          m_adopting.remove(name);
+        }
         if (!m_releasing.isEmpty()) emit busyChanged();
         m_releasing.clear();
         if (m_quickAgain) {

@@ -36,6 +36,9 @@ class Backend : public QObject {
   // Entrées du flake sur lesquelles une action est en cours, du clic jusqu'à
   // l'état final (« * » : toutes) : leur état affiché n'est pas à jour.
   Q_PROPERTY(QStringList busy READ busy NOTIFY busyChanged)
+  // Entrée occupée qui change d'état : true, en cours d'adoption ; false,
+  // adoption en cours d'annulation (la carte l'affiche dès le clic).
+  Q_PROPERTY(QVariantMap adopting READ adopting NOTIFY busyChanged)
   Q_PROPERTY(bool pendingBusy READ pendingBusy NOTIFY pendingChanged)
   // Vérification en cours de type rapide (git seulement, moins d'une seconde).
   Q_PROPERTY(bool pendingQuick READ pendingQuick NOTIFY pendingChanged)
@@ -86,6 +89,7 @@ class Backend : public QObject {
   QString host() const { return QSysInfo::machineHostName(); }
   QStringList followed() const { return m_followed.keys(); }
   QStringList busy() const { return m_busy; }
+  QVariantMap adopting() const { return m_adopting; }
   bool pendingBusy() const { return !m_pendingParts.isEmpty(); }
   // Seulement des vérifications rapides en cours.
   bool pendingQuick() const { return m_pendingParts == QStringList{"quick"}; }
@@ -191,6 +195,7 @@ class Backend : public QObject {
  private:
   // Lance une exécution par la ligne de commande (install, rollback).
   void startRun(const QStringList &args);
+  void holdAdoption(const QStringList &names);
   void poll();
   void readRun();
   void readFlatpakRun();
@@ -215,6 +220,7 @@ class Backend : public QObject {
   // puis celles dont l'action est finie et qui attendent la relecture de
   // l'état (rapide) : lancée après elle, d'où m_releasing.
   QStringList m_busy, m_awaitingRun, m_settled, m_releasing;
+  QVariantMap m_adopting;
   bool m_quickAgain = false;
   void hold(const QString &name);
   void settle(const QString &name);
