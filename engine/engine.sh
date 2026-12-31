@@ -954,27 +954,67 @@ lock_diff_raw() { # ancien, nouveau
                  url: (.to.url // null)} } ]'
 }
 
-# Chemin de sortie du paquet principal d'une entrée
-# (packages.<système>.default), vide sans paquet principal. Gardé en cache (un
-# commit ne change pas).
-output_path() { # référence de flake, système, cache
-  local key="o:$1" out
-  if ! out=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
-    out=$(timeout 120 nix eval --raw "$1#packages.$2.default.outPath" 2>/dev/null || true)
-    jq --arg k "$key" --arg v "$out" '.[$k] = $v' "$3" | write_json "$3"
+# Entrées que le flake fait suivre à une entrée (inputs.nixpkgs.follows) :
+# elle est évaluée avec les mêmes, comme à l'installation, sans télécharger le
+# nixpkgs de son propre flake.lock. overrides : les options de nix ; ovkey :
+# leur marque dans les clés de cache des chemins de sortie.
+overrides=() ovkey=""
+follow_overrides() { # nom de l'entrée
+  local input ref
+  overrides=() ovkey=""
+  while IFS=$'\t' read -r input ref; do
+    overrides+=(--override-input "$input" "$ref")
+    ovkey+=" $input=$ref"
+  done < <(jq -r --arg n "$1" '
+    .nodes as $N | .root as $root
+    | def node($p): reduce $p[] as $s ($root; $N[.].inputs[$s] as $x
+        | if ($x | type) == "array" then node($x) else $x end);
+    ($N[$root].inputs[$n] | strings) as $k
+    | ($N[$k].inputs // {}) | to_entries[] | select(.value | type == "array")
+    | .key as $i | $N[node(.value)].locked
+    | if .type? == "github" then "\($i)\tgithub:\(.owner)/\(.repo)/\(.rev)"
+      elif .type? == "git" then "\($i)\tgit+\(.url)?rev=\(.rev)"
+      else empty end' "$flake/flake.lock" 2>/dev/null)
+}
+
+# Un attribut d'une entrée, gardé en cache (un commit ne change pas), vide s'il
+# n'existe pas. Un échec (délai dépassé, réseau) n'est pas une réponse : code 1,
+# rien de gardé, et pas de nouvel essai avant 1 h (sauf « Actualiser » :
+# retry_probes).
+probe() { # clé, cache, référence#attribut
+  local v t err
+  if v=$(jq -er --arg k "$1" '.[$k] // empty' "$2" 2>/dev/null); then
+    echo "$v"
+    return 0
   fi
-  echo "$out"
+  if [ -z "${retry_probes:-}" ]; then
+    t=$(jq -r --arg k "t:$1" '.[$k] // 0' "$2" 2>/dev/null || echo 0)
+    [ $(($(now) - t)) -ge 3600 ] || return 1
+  fi
+  err=$(mktemp)
+  if ! v=$(timeout 120 nix eval --raw --no-write-lock-file "${overrides[@]}" "$3" 2>"$err"); then
+    if ! grep -q "does not provide attribute" "$err"; then
+      rm -f "$err"
+      jq --arg k "t:$1" --argjson t "$(now)" '.[$k] = $t' "$2" | write_json "$2"
+      return 1
+    fi
+    v=""
+  fi
+  rm -f "$err"
+  jq --arg k "$1" --arg v "$v" '.[$k] = $v' "$2" | write_json "$2"
+  echo "$v"
+}
+
+# Chemin de sortie du paquet principal d'une entrée
+# (packages.<système>.default), vide sans paquet principal ou sans réponse.
+output_path() { # référence de flake, système, cache
+  probe "o:$1$ovkey" "$3" "$1#packages.$2.default.outPath" || true
 }
 
 # Une collection de paquets sans paquet principal (nixpkgs) : son cache se
 # cherche avec l'un d'eux, « hello ». Gardé comme output_path.
 sample_path() { # référence de flake, système, cache
-  local key="h:$1" out
-  if ! out=$(jq -er --arg k "$key" '.[$k] // empty' "$3" 2>/dev/null); then
-    out=$(timeout 120 nix eval --raw "$1#legacyPackages.$2.hello.outPath" 2>/dev/null || true)
-    jq --arg k "$key" --arg v "$out" '.[$k] = $v' "$3" | write_json "$3"
-  fi
-  echo "$out"
+  probe "h:$1$ovkey" "$3" "$1#legacyPackages.$2.hello.outPath" || true
 }
 
 # Premier cache binaire (substituters) qui a ce chemin ; échec si aucun. La
@@ -1108,6 +1148,7 @@ cmd_refresh_workflow() { # entrée
 # relit ses workflows.
 cmd_refresh_input() { # entrée
   local n="${1:?}" file="$state/pending.json" tmp up
+  retry_probes=1
   mkdir -p "$state"
   tmp=$(mktemp -d)
   if ! (cd "$flake" && nix flake update "$n" --output-lock-file "$tmp/new.lock" >/dev/null 2>&1); then
@@ -1214,6 +1255,7 @@ direct_inputs() { # flake.lock, [force]
     miss="n:github:$o/$r/$rev"
     [ $(($(now) - $(jq -r --arg k "$miss" '.[$k] // 0' "$cache" 2>/dev/null || echo 0))) -ge 3600 ] ||
       [ -n "$(jq -r --arg k "s:github:$o/$r" '.[$k] // empty' "$cache" 2>/dev/null)" ] || continue
+    follow_overrides "$n"
     c=$(has_cache "github:$o/$r" "$sys" "$cache" "github:$o/$r/$rev" </dev/null)
     if [ -n "$c" ]; then
       caches=$(jq -c --arg n "$n" --arg c "$c" '.[$n] = $c' <<<"$caches")
@@ -1224,9 +1266,10 @@ direct_inputs() { # flake.lock, [force]
   # « package » : l'entrée a-t-elle un paquet principal (chemin de sortie
   # évalué ci-dessus) ? null : pas encore su.
   jq -c --argjson a "$acts" --argjson c "$caches" --slurpfile known "$cache" 'map(
-    $known[0]["o:github:\(.owner)/\(.repo)/\(.rev)"] as $out
+    "o:github:\(.owner)/\(.repo)/\(.rev)" as $k
+    | [$known[0] | to_entries[] | select(.key == $k or (.key | startswith($k + " "))) | .value] as $out
     | . + {actions: ($a[.name] // null), cache: ($c[.name] // null),
-           package: (if $out == null then null else $out != "" end)})' <<<"$list"
+           package: (if $out == [] then null else any($out[]; . != "") end)})' <<<"$list"
 }
 
 # Commits entre deux révisions (GitHub), en JSON : {n: leur nombre, s: les
@@ -1279,26 +1322,21 @@ lock_diff() { # ancien, nouveau
     esac
   }
   version() { # commit → version (vide si aucune)
-    local r key v
+    local r v
     r=$(ref "$1")
     [ -n "$r" ] && [ "$1" != - ] || return 0
-    key="v2:$r"
-    if v=$(jq -er --arg k "$key" '.[$k] // empty' "$cache" 2>/dev/null); then
-      echo "$v"
-      return 0
-    fi
     # Calculée une fois par commit (même en vérification rapide : seulement
-    # après une adoption), puis en cache, même vide.
-    v=$(timeout 120 nix eval --raw "$r#packages.$sys.default.version" 2>/dev/null || true)
+    # après une adoption), puis en cache.
+    v=$(probe "v2:$r" "$cache" "$r#packages.$sys.default.version") || return 0
     # Sans paquet principal (nixpkgs) : version de la distribution, par
     # exemple 26.11.20261116.1c872b8.
-    [ -n "$v" ] || v=$(timeout 120 nix eval --raw "$r#lib.version" 2>/dev/null || true)
-    jq --arg k "$key" --arg v "$v" '.[$k] = $v' "$cache" | write_json "$cache"
+    [ -n "$v" ] || v=$(probe "lv:$r" "$cache" "$r#lib.version") || return 0
     echo "$v"
   }
   for ((i = 0; i < n; i++)); do
     IFS=$'\t' read -r type owner repo url from to < <(jq -r --argjson i "$i" \
       '.[$i] | [.to.type // "-", .to.owner // "-", .to.repo // "-", .to.url // "-", .from.rev // "-", .to.rev // "-"] | @tsv' <<<"$json")
+    follow_overrides "$(jq -r --argjson i "$i" '.[$i].name' <<<"$json")"
     fv=$(version "$from")
     tv=$(version "$to")
     commits=null
