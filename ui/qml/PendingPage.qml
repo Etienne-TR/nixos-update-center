@@ -350,9 +350,17 @@ Item {
                 // change sans qu'aucune entrée change).
                 readonly property var files: (page.pending.uncommitted || []).filter(f => !f.startsWith("??"))
                     .filter(f => !(f.slice(3) === "flake.lock" && lockInputs.length > 0)).map(f => {
-                    const st = f.slice(0, 2), path = f.slice(3);
+                    // Renommé ou copié : « ancien -> nouveau ».
+                    const st = f.slice(0, 2), parts = f.slice(3).split(" -> ");
+                    const path = parts[parts.length - 1], from = parts.length > 1 ? parts[0] : "";
                     const t = (page.pending.uncommittedTimes || {})[path];
-                    const kind = st.includes("A") ? "nouveau" : st.includes("D") ? "supprimé" : "";
+                    let kind = st.includes("A") ? "nouveau" : st.includes("D") ? "supprimé" : "";
+                    // Déplacé sans changer de nom : l'ancien chemin, sinon
+                    // l'ancien nom s'il reste dans le même dossier.
+                    if (st.includes("R")) {
+                        const dir = p => p.slice(0, p.lastIndexOf("/") + 1);
+                        kind = "renommé depuis " + (dir(from) === dir(path) ? from.slice(dir(from).length) : from);
+                    }
                     const pending = path === "flake.lock" ? lockInputs.length > 0 : toInstall.includes(path);
                     return { text: path, kind: kind, time: t || 0, pending: pending };
                 }).sort((a, b) => (b.pending - a.pending) || a.text.localeCompare(b.text))
@@ -443,16 +451,10 @@ Item {
                 }
                 Repeater {
                     model: confCard.files.filter(f => f.pending)
-                    ClickableRow {
+                    FileRow {
                         required property var modelData
-                        clickable: false
-                        Label { text: modelData.text }
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            opacity: 0.7
-                            text: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
-                        }
+                        path: modelData.text
+                        detail: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
                     }
                 }
                 OpenListRow {
@@ -465,17 +467,11 @@ Item {
                     id: installedFilesDialog
                     heading: "Fichiers non committés, déjà installés"
                     model: confCard.files.filter(f => !f.pending)
-                    delegate: ClickableRow {
+                    delegate: FileRow {
                         required property var modelData
                         width: installedFilesDialog.rowWidth
-                        clickable: false
-                        Label { text: modelData.text }
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            opacity: 0.7
-                            text: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
-                        }
+                        path: modelData.text
+                        detail: [modelData.kind, modelData.time ? window.when(modelData.time) : ""].filter(x => x).join(", ")
                     }
                 }
                 // Non suivis par git : ignorés par Nix, à ajouter pour qu'ils
@@ -510,16 +506,10 @@ Item {
                 }
                 Repeater {
                     model: confCard.untracked
-                    ClickableRow {
+                    FileRow {
                         required property var modelData
-                        clickable: false
-                        Label { text: modelData.text }
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            opacity: 0.7
-                            text: modelData.time ? window.when(modelData.time) : ""
-                        }
+                        path: modelData.text
+                        detail: modelData.time ? window.when(modelData.time) : ""
                         IconAction {
                             visible: confCard.untracked.length > 1
                             iconName: "list-add-symbolic"

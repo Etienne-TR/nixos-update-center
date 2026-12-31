@@ -1426,10 +1426,12 @@ changes() { # partie, dépôt, flake.lock relatif au dépôt, flake relatif, fla
   git -C "$repo" status --porcelain -- "$dir" 2>/dev/null |
     jq -R -s --argjson own "$prefixes" --argjson all "$all" --argjson same "$same" --arg dir "$dir/" '
       split("\n") | map(select(length > 0))
-      | map({st: .[0:2], path: (.[3:] | ltrimstr($dir))})
+      # Renommé : « ancien -> nouveau », le fichier est le nouveau.
+      | map({st: .[0:2], paths: (.[3:] | split(" -> ") | map(ltrimstr($dir)))})
       # Non suivis par git (??) : invisibles pour Nix, rien à installer.
       | map(select(.st != "??"))
-      | map(select((.path | '"$relevant"') and (.path as $f | $same | index($f) | not)) | "\(.st) \(.path)")' >"$tmp/dirty-$part"
+      | map(select((.paths | any('"$relevant"')) and (.paths[-1] as $f | $same | index($f) | not))
+          | "\(.st) \(.paths[-1])")' >"$tmp/dirty-$part"
   jq -n --slurpfile c "$tmp/commits-$part" --slurpfile d "$tmp/dirty-$part" \
     --argjson inputs "$(lock_diff "$lock" "$cur")" \
     '{commits: $c[0], dirty: $d[0], inputs: $inputs}'
@@ -1745,7 +1747,7 @@ cmd_pending() {
   # Fichiers non committés du flake (flake.nix et flake.lock compris).
   local uncommitted
   uncommitted=$(git -C "$repo" status --porcelain -- "$dir" 2>/dev/null |
-    jq -R -s --arg dir "$dir/" 'split("\n") | map(select(length > 0) | "\(.[0:2]) \(.[3:] | ltrimstr($dir))")')
+    jq -R -s --arg dir "$dir/" 'split("\n") | map(select(length > 0) | "\(.[0:2]) \(.[3:] | split(" -> ") | map(ltrimstr($dir)) | join(" -> "))")')
   # Fichiers non suivis par git, un par un (dossiers dépliés) : ignorés par
   # Nix tant qu'ils ne sont pas ajoutés (git add).
   local untracked
@@ -1753,7 +1755,7 @@ cmd_pending() {
     jq -R -s --arg dir "$dir/" 'split("\n") | map(select(startswith("?? ")) | .[3:] | ltrimstr($dir))')
   # Date de dernière modification de chacun (fichier supprimé : absent).
   local uncommitted_times f
-  uncommitted_times=$( { jq -r '.[] | .[3:]' <<<"$uncommitted"; jq -r '.[]' <<<"$untracked"; } | while IFS= read -r f; do
+  uncommitted_times=$( { jq -r '.[] | .[3:] | split(" -> ")[-1]' <<<"$uncommitted"; jq -r '.[]' <<<"$untracked"; } | while IFS= read -r f; do
     [ -e "$flake/$f" ] && printf '%s\t%s\n' "$f" "$(stat -c %Y "$flake/$f")"
   done | jq -R 'split("\t") | {key: .[0], value: (.[1] | tonumber)}' | jq -s 'from_entries')
 

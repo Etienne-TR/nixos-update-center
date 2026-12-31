@@ -21,6 +21,7 @@ qt_add_qml_module(${APP_NAME}-ui
   QML_FILES
     qml/Main.qml
     qml/PendingPage.qml
+    qml/FileRow.qml
     qml/JournalPage.qml
     qml/GenerationsPage.qml
     qml/SettingsPage.qml
